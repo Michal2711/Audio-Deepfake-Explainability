@@ -349,77 +349,112 @@ def add_bottom_stats_panel(fig, anchor_ax, text, width_frac=0.38, y_margin=0.04)
 
     return stats_ax
 
-def add_freq_band_from_band_key(features_df):
+# def add_freq_band_from_band_key(features_df):
+#     df = features_df.copy()
+#     df['band_key'] = df['band_key'].astype(str)
+    
+#     conditions = [
+#         # default FBP bands
+#         df['band_key'].str.contains('20.0_100.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('100.0_250.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('250.0_2000.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('2000.0_4000.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('4000.0_8000.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('8000.0_16000.0Hz', case=False, na=False),
+#         # detailed voice preset bands
+#         df['band_key'].str.contains('20.0_60.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('60.0_250.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('250.0_500.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('500.0_2000.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('2000.0_4000.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('4000.0_6000.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('6000.0_12000.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('12000.0_21000.0Hz', case=False, na=False),
+#         # high resolution preset bands
+#         df['band_key'].str.contains('20.0_60.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('60.0_100.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('100.0_250.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('250.0_500.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('500.0_1000.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('1000.0_2000.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('2000.0_4000.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('4000.0_6000.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('6000.0_8000.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('8000.0_10000.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('10000.0_12000.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('12000.0_16000.0Hz', case=False, na=False),
+#         df['band_key'].str.contains('16000.0_21000.0Hz', case=False, na=False),
+#     ]
+    
+#     choices = [
+#         # default FBP bands
+#         '20-100 Hz',
+#         '100-250 Hz',
+#         '250-2000 Hz',
+#         '2000-4000 Hz',
+#         '4000-8000 Hz',
+#         '8000-16000 Hz',
+#         # detailed voice preset bands
+#         '20-60 Hz',
+#         '60-250 Hz',
+#         '250-500 Hz',
+#         '500-2000 Hz',
+#         '2000-4000 Hz',
+#         '4000-6000 Hz',
+#         '6000-12000 Hz',
+#         '12000-21000 Hz',
+#         # high resolution preset bands
+#         '20-60 Hz',
+#         '60-100 Hz',
+#         '100-250 Hz',
+#         '250-500 Hz',
+#         '500-1000 Hz',
+#         '1000-2000 Hz',
+#         '2000-4000 Hz',
+#         '4000-6000 Hz',
+#         '6000-8000 Hz',
+#         '8000-10000 Hz',
+#         '10000-12000 Hz',
+#         '12000-16000 Hz',
+#         '16000-21000 Hz'
+#     ]
+    
+#     df['freq_band'] = np.select(conditions, choices, default='other')
+#     return df
+
+def add_freq_band_from_band_key(features_df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Przypisuje nazwę pasma na podstawie low_freq / high_freq z band_meta.
+    Obsługiwane są tylko sześć pasm FBP; reszta dostaje NaN (i można ją odfiltrować).
+    """
     df = features_df.copy()
-    df['band_key'] = df['band_key'].astype(str)
-    
+
+    if 'low_freq' not in df.columns or 'high_freq' not in df.columns:
+        raise ValueError("Brakuje kolumn 'low_freq' / 'high_freq' w DataFrame")
+
+    # upewniamy się, że to liczby
+    df['low_freq'] = pd.to_numeric(df['low_freq'], errors='coerce')
+    df['high_freq'] = pd.to_numeric(df['high_freq'], errors='coerce')
+
     conditions = [
-        # default FBP bands
-        df['band_key'].str.contains('20.0_100.0Hz', case=False, na=False),
-        df['band_key'].str.contains('100.0_250.0Hz', case=False, na=False),
-        df['band_key'].str.contains('250.0_2000.0Hz', case=False, na=False),
-        df['band_key'].str.contains('2000.0_4000.0Hz', case=False, na=False),
-        df['band_key'].str.contains('4000.0_8000.0Hz', case=False, na=False),
-        df['band_key'].str.contains('8000.0_16000.0Hz', case=False, na=False),
-        # detailed voice preset bands
-        df['band_key'].str.contains('20.0_60.0Hz', case=False, na=False),
-        df['band_key'].str.contains('60.0_250.0Hz', case=False, na=False),
-        df['band_key'].str.contains('250.0_500.0Hz', case=False, na=False),
-        df['band_key'].str.contains('500.0_2000.0Hz', case=False, na=False),
-        df['band_key'].str.contains('2000.0_4000.0Hz', case=False, na=False),
-        df['band_key'].str.contains('4000.0_6000.0Hz', case=False, na=False),
-        df['band_key'].str.contains('6000.0_12000.0Hz', case=False, na=False),
-        df['band_key'].str.contains('12000.0_21000.0Hz', case=False, na=False),
-        # high resolution preset bands
-        df['band_key'].str.contains('20.0_60.0Hz', case=False, na=False),
-        df['band_key'].str.contains('60.0_100.0Hz', case=False, na=False),
-        df['band_key'].str.contains('100.0_250.0Hz', case=False, na=False),
-        df['band_key'].str.contains('250.0_500.0Hz', case=False, na=False),
-        df['band_key'].str.contains('500.0_1000.0Hz', case=False, na=False),
-        df['band_key'].str.contains('1000.0_2000.0Hz', case=False, na=False),
-        df['band_key'].str.contains('2000.0_4000.0Hz', case=False, na=False),
-        df['band_key'].str.contains('4000.0_6000.0Hz', case=False, na=False),
-        df['band_key'].str.contains('6000.0_8000.0Hz', case=False, na=False),
-        df['band_key'].str.contains('8000.0_10000.0Hz', case=False, na=False),
-        df['band_key'].str.contains('10000.0_12000.0Hz', case=False, na=False),
-        df['band_key'].str.contains('12000.0_16000.0Hz', case=False, na=False),
-        df['band_key'].str.contains('16000.0_21000.0Hz', case=False, na=False),
+        (df['low_freq'] == 20.0)   & (df['high_freq'] == 100.0),
+        (df['low_freq'] == 100.0)  & (df['high_freq'] == 250.0),
+        (df['low_freq'] == 250.0)  & (df['high_freq'] == 2000.0),
+        (df['low_freq'] == 2000.0) & (df['high_freq'] == 4000.0),
+        (df['low_freq'] == 4000.0) & (df['high_freq'] == 8000.0),
+        (df['low_freq'] == 8000.0) & (df['high_freq'] == 16000.0),
     ]
-    
+
     choices = [
-        # default FBP bands
         '20-100 Hz',
         '100-250 Hz',
         '250-2000 Hz',
         '2000-4000 Hz',
         '4000-8000 Hz',
         '8000-16000 Hz',
-        # detailed voice preset bands
-        '20-60 Hz',
-        '60-250 Hz',
-        '250-500 Hz',
-        '500-2000 Hz',
-        '2000-4000 Hz',
-        '4000-6000 Hz',
-        '6000-12000 Hz',
-        '12000-21000 Hz',
-        # high resolution preset bands
-        '20-60 Hz',
-        '60-100 Hz',
-        '100-250 Hz',
-        '250-500 Hz',
-        '500-1000 Hz',
-        '1000-2000 Hz',
-        '2000-4000 Hz',
-        '4000-6000 Hz',
-        '6000-8000 Hz',
-        '8000-10000 Hz',
-        '10000-12000 Hz',
-        '12000-16000 Hz',
-        '16000-21000 Hz'
     ]
-    
-    df['freq_band'] = np.select(conditions, choices, default='other')
+
+    df['freq_band'] = np.select(conditions, choices, default=np.nan)
     return df
 
 def setup_professional_style():
@@ -1781,6 +1816,994 @@ def viz_feature_values_vs_importance_by_freq_band(
 
         print(f"{band_base_folder} done")
 
+_TBL_BG         = '#0e1117'
+_TBL_HEADER_BG  = '#1a1d27'
+_TBL_ROW_ALT_BG = '#13161f'
+_TBL_TEXT       = '#d0d0d0'
+_TBL_HEADER_TXT = '#7a8099'
+_POS_STRONG     = '#ff6b35'
+_POS_MEDIUM     = '#e8943a'
+_NEG_STRONG     = '#2ecc71'
+_NEG_MEDIUM     = '#27ae60'
+_NEAR_ZERO      = '#8899aa'
+
+def _tbl_fmt_value(v):
+    if pd.isna(v):     return '—'
+    av = abs(v)
+    if av == 0:        return '0'
+    if av >= 1000:     return f'{v:,.0f}'
+    if av >= 10:       return f'{v:.2f}'
+    if av >= 1:        return f'{v:.3f}'
+    if av >= 0.001:    return f'{v:.4f}'
+    return f'{v:.2e}'
+
+
+def _tbl_fmt_pct(pct):
+    if pd.isna(pct) or abs(pct) <= 5:
+        return '(≈0%)'
+    sign = '+' if pct > 0 else ''
+    return f'({sign}{pct:.0f}%)'
+
+
+def _tbl_pct_color(pct):
+    if pd.isna(pct) or abs(pct) <= 5:
+        return _NEAR_ZERO
+    if pct > 0:
+        return _POS_STRONG if abs(pct) > 30 else _POS_MEDIUM
+    return _NEG_STRONG if abs(pct) > 30 else _NEG_MEDIUM
+
+
+def _draw_comparison_table(
+    feat_list, real_vals, means_v, pct_df, sources,
+    title_str, outfile,
+    figsize_w=14.0, row_height=0.40, dpi=180,
+    col_header_colors=None,
+    strip_stat_suffix=True,
+):
+    """
+    Render and save one dark-themed comparison table.
+    """
+    import matplotlib.patches as mpatches
+
+    n_rows  = len(feat_list)
+    n_cols  = 2 + len(sources)
+    fig_h   = max(4.0, n_rows * row_height + 1.8)
+
+    fig = plt.figure(figsize=(figsize_w, fig_h), facecolor=_TBL_BG)
+    ax  = fig.add_axes([0, 0, 1, 1])
+    ax.set_facecolor(_TBL_BG)
+    ax.axis('off')
+
+    col_labels = ['FEATURE', 'REAL'] + sources
+    raw_widths = [0.30] + [0.12] * (n_cols - 1)
+    tot_w      = sum(raw_widths)
+    col_widths = [w / tot_w for w in raw_widths]
+    col_lefts  = []
+    x = 0.01
+    for w in col_widths:
+        col_lefts.append(x)
+        x += w * (0.99 / tot_w * tot_w)
+
+    def _cell(ridx, cidx, text, color=_TBL_TEXT,
+              bg=_TBL_BG, fs=8.5, bold=False, align='right'):
+        x0 = col_lefts[cidx]
+        cw = col_widths[cidx]
+        y0 = 1.0 - (ridx + 1) * (1.0 / (n_rows + 2))
+        ch = 1.0 / (n_rows + 2)
+        ax.add_patch(mpatches.FancyBboxPatch(
+            (x0, y0), cw, ch,
+            boxstyle='square,pad=0', linewidth=0,
+            facecolor=bg, transform=ax.transAxes, clip_on=False,
+        ))
+        tx = x0 + cw * (0.95 if align == 'right' else 0.05)
+        ax.text(
+            tx, y0 + ch * 0.5, text,
+            color=color, fontsize=fs,
+            ha=align, va='center',
+            fontweight='bold' if bold else 'normal',
+            transform=ax.transAxes, clip_on=False,
+            fontfamily='monospace',
+        )
+
+    for ci, lbl in enumerate(col_labels):
+        hdr_color = (
+            (col_header_colors or {}).get(lbl, _TBL_HEADER_TXT)
+        )
+        _cell(0, ci, lbl.upper().replace('_', ' '),
+              color=hdr_color, bg=_TBL_HEADER_BG,
+              fs=8, bold=True, align='left' if ci == 0 else 'right')
+
+    for ri, feat in enumerate(feat_list, start=1):
+        row_bg = _TBL_ROW_ALT_BG if ri % 2 == 0 else _TBL_BG
+        disp = (
+            re.sub(r'_(mean|std|min|max)$', '', feat)
+            if strip_stat_suffix
+            else feat
+        ).replace('_', ' ').title()
+        _cell(ri, 0, disp, color=_TBL_TEXT, bg=row_bg, align='left')
+        _cell(ri, 1, _tbl_fmt_value(real_vals[feat]),
+              color=_TBL_TEXT, bg=row_bg)
+        for si, src in enumerate(sources):
+            sv  = means_v.loc[src, feat] if src in means_v.index else np.nan
+            pct = pct_df.loc[feat, src]  if src in pct_df.columns else np.nan
+            txt = f'{_tbl_fmt_value(sv)}  {_tbl_fmt_pct(pct)}'
+            _cell(ri, 2 + si, txt, color=_tbl_pct_color(pct), bg=row_bg)
+
+    ax.text(0.01, 0.995, title_str,
+            color='#aabbcc', fontsize=9.5, fontweight='bold',
+            ha='left', va='top', transform=ax.transAxes, fontfamily='monospace')
+
+    legend = [
+        (_POS_STRONG, '> +30%'), (_POS_MEDIUM, '+15–30%'),
+        (_NEAR_ZERO,  '≈ 0%'),
+        (_NEG_MEDIUM, '−15–30%'), (_NEG_STRONG, '< −30%'),
+    ]
+    lx = 0.01
+    ax.text(lx, 0.008, 'Deviation from REAL:', color=_TBL_HEADER_TXT,
+            fontsize=7, ha='left', va='bottom', transform=ax.transAxes)
+    lx += 0.16
+    for col, lbl in legend:
+        ax.text(lx, 0.008, f'■ {lbl}', color=col, fontsize=7,
+                ha='left', va='bottom', transform=ax.transAxes,
+                fontfamily='monospace')
+        lx += 0.10
+
+    plt.savefig(outfile, dpi=dpi, bbox_inches='tight',
+                facecolor=_TBL_BG, edgecolor='none')
+    plt.close()
+    print(f'  ✅ {outfile}')
+
+FEATURE_GROUPS_DEF = {
+    'Signal_energy': [
+        'rms_'
+    ],
+    'Frequency_spectrum': [
+        'spectral_'
+    ],
+    'Fundamental_Frequency_Pitch': [
+        'f0_', 'intonation_'
+    ],
+    'Jitter_Shimmer': [
+        'jitter_', 'shimmer_'
+    ],
+    'Vocal_quality': [
+        'hnr', 'voice_breaks', 'breath_count'
+    ],
+    'Rhythm_and_temporal_features': [
+        'zero_crossing_rate', 'rhythm_'
+    ]
+}
+
+STAT_ORDER_LIST = ['mean', 'std', 'min', 'max']
+MULTI_STAT_GROUPS = ['Frequency_spectrum']
+
+def _assign_feature_group(col: str) -> str:
+    """Return the semantic group name for a feature column, or 'other' if unmatched."""
+    for group, prefixes in FEATURE_GROUPS_DEF.items():
+        for prefix in prefixes:
+            if col.startswith(prefix):
+                return group
+    return 'other'
+
+def _build_pred_split(comp_df, feat_cols, sources, model_col,
+                      pred_col='predicted_class',
+                      real_label='Real', fake_label='Fake'):
+    compound_sources = []
+    rows = {}
+    col_header_colors = {}
+    for src in sources:
+        src_df = comp_df[comp_df[model_col] == src]
+        for pred_label, color in [(real_label, _NEG_MEDIUM), (fake_label, _POS_STRONG)]:
+            key = f'{src} [{pred_label}]'
+            compound_sources.append(key)
+            col_header_colors[key] = color
+            subset = src_df[src_df[pred_col] == pred_label]
+            rows[key] = (
+                subset[feat_cols].mean()
+                if not subset.empty
+                else pd.Series(np.nan, index=feat_cols)
+            )
+    means_split = pd.DataFrame(rows).T
+    return means_split, compound_sources, col_header_colors
+
+
+def plot_fbp_feature_comparison_tables_by_freq_band(
+    features_df: pd.DataFrame,
+    fbp_root: Path,
+    output_dir: Path,
+    model_order: list[str] | None = None,
+    sort_by_deviation: bool = True,
+    figsize_w: float = 14.0,
+    row_height: float = 0.40,
+    dpi: int = 180,
+) -> None:
+    """
+    Tabele porównawcze cech FBP:
+    - agregacja po paśmie częstotliwości (freq_band),
+    - podział na grupy cech (Signal_energy, Frequency_spectrum, ...),
+    - wersja globalna (vs REAL),
+    - wersja rozbita po decyzji modelu (Real vs Fake, próg P>=0.5).
+    """
+
+    if model_order is None:
+        model_order = ['REAL', 'ElevenLabs', 'SUNO', 'SUNO_PRO', 'UDIO']
+    feature_groups = FEATURE_GROUPS_DEF
+
+    def _feat_group(col):
+        for g, prefixes in feature_groups.items():
+            for p in prefixes:
+                if col.startswith(p):
+                    return g
+        return 'other'
+
+    # 1) Połącz cechy z wyjaśnieniami FBP (prediction_score na poziomie bandów)
+    fbp_expl = load_fbp_bands_explanations(fbp_root)
+    if fbp_expl.empty:
+        print("⚠️ No FBP explanations – skipping tables.")
+        return
+
+    merge_cols = ['model', 'track', 'component', 'band_key']
+    full_df = pd.merge(
+        features_df,
+        fbp_expl,
+        on=merge_cols,
+        how='inner',
+        suffixes=('_feat', '_fbp'),
+    )
+
+    if full_df.empty:
+        print("⚠️ Empty merge in plot_fbp_feature_comparison_tables_by_freq_band.")
+        return
+
+    # decyzja modelu: Real / Fake na bazie P>=0.5
+    full_df['predicted_class'] = np.where(
+        full_df['prediction_score'] >= 0.5, 'Fake', 'Real'
+    )
+
+    # freq_band już masz z add_freq_band_from_band_key
+    if 'freq_band' not in full_df.columns:
+        full_df = add_freq_band_from_band_key(full_df)
+
+    # meta kolumny, które wyrzucamy z listy cech
+    meta_cols = {
+        'model', 'track', 'band_key', 'data_type',
+        'component', 'importance', 'abs_importance',
+        'low_freq', 'high_freq', 'band_type', 'track_stem',
+        'prediction_score', 'predicted_class',
+    }
+
+    feature_cols = [
+        c for c in full_df.columns
+        if (c not in meta_cols and pd.api.types.is_numeric_dtype(full_df[c]))
+    ]
+
+    root_out = Path(output_dir) / "feature_comparison_tables"
+    root_out.mkdir(parents=True, exist_ok=True)
+
+    # 2) Pętla po pasmach
+    for band in sorted(full_df['freq_band'].dropna().unique()):
+        band_df = full_df[full_df['freq_band'] == band].copy()
+        if band_df.empty:
+            continue
+
+        means = band_df.groupby('model')[feature_cols].mean()
+        if 'REAL' not in means.index:
+            print(f"⏭️ Skip {band}: no REAL rows")
+            continue
+
+        real_vals = means.loc['REAL']
+        sources = [m for m in model_order if m in means.index and m != 'REAL']
+        if not sources:
+            print(f"⏭️ Skip {band}: no generated models")
+            continue
+
+        # procentowe odchylenia vs REAL
+        pct_diffs = {}
+        for src in sources:
+            sv = means.loc[src]
+            with np.errstate(divide='ignore', invalid='ignore'):
+                pct = np.where(
+                    real_vals != 0,
+                    (sv - real_vals) / real_vals.abs() * 100.0,
+                    np.nan,
+                )
+            pct_diffs[src] = pd.Series(pct, index=feature_cols)
+
+        pct_df_full = pd.DataFrame(pct_diffs)
+
+        valid = real_vals.dropna().index
+        real_vals = real_vals.loc[valid]
+        means_v = means[valid]
+        pct_df_full = pct_df_full.loc[valid]
+
+        band_safe = str(band).replace(' ', '').replace('Hz', '')
+        band_root = root_out / band_safe
+        band_root.mkdir(parents=True, exist_ok=True)
+
+        # 2a) Tabela ALL FEATURES (bez grup)
+        all_feats = list(valid)
+        if sort_by_deviation:
+            all_feats = list(
+                pct_df_full.loc[all_feats].abs()
+                .max(axis=1).sort_values(ascending=False).index
+            )
+
+        title_all = f"{band} | ALL FEATURES – mean values vs REAL baseline"
+        fname_all = band_root / f"{band_safe}_all_features.png"
+        _draw_comparison_table(
+            all_feats, real_vals, means_v, pct_df_full, sources,
+            title_all, fname_all,
+            figsize_w=figsize_w, row_height=row_height, dpi=dpi,
+            strip_stat_suffix=False,
+        )
+
+        # 2b) Tabele per GRUPA + analogiczna wersja split by prediction
+        all_groups = list(FEATURE_GROUPS_DEF.keys()) + ['inne']
+
+        for grp in all_groups:
+            grp_feats = [c for c in valid if _feat_group(c) == grp]
+            if not grp_feats:
+                continue
+
+            grp_dir = band_root / grp
+            grp_dir.mkdir(parents=True, exist_ok=True)
+
+            # CASE A: grupy typu Frequency_spectrum → osobne tabele dla min/mean/std/max
+            if grp in MULTI_STAT_GROUPS:
+                for stat in STAT_ORDER_LIST:
+                    stat_feats = [c for c in grp_feats if c.endswith(f"_{stat}")]
+                    if not stat_feats:
+                        continue
+
+                    # sortowanie po max |% odchylenia|
+                    if sort_by_deviation:
+                        stat_feats = list(
+                            pct_df_full.loc[stat_feats].abs()
+                            .max(axis=1)
+                            .sort_values(ascending=False)
+                            .index
+                        )
+
+                    # tabele vs REAL
+                    title = (
+                        f"{band} | {grp.replace('_', ' ')} [{stat.upper()}] "
+                        "– mean values vs REAL baseline"
+                    )
+                    fname = grp_dir / f"{band_safe}_{grp}_{stat}.png"
+
+                    _draw_comparison_table(
+                        stat_feats, real_vals, means_v, pct_df_full, sources,
+                        title, fname,
+                        figsize_w=figsize_w,
+                        row_height=row_height,
+                        dpi=dpi,
+                    )
+
+                    # tabele split by prediction (Real/Fake)
+                    ms, cs, chc = _build_pred_split(
+                        comp_df=band_df,
+                        feat_cols=stat_feats,
+                        sources=sources,
+                        model_col='model',
+                        pred_col='predicted_class',
+                        real_label='Real',
+                        fake_label='Fake',
+                    )
+
+                    if not ms.empty:
+                        pct_p = pd.DataFrame({
+                            c: np.where(
+                                real_vals[stat_feats] != 0,
+                                (ms.loc[c] - real_vals[stat_feats])
+                                / real_vals[stat_feats].abs() * 100.0,
+                                np.nan,
+                            ) if c in ms.index else np.nan
+                            for c in cs
+                        }, index=stat_feats)
+
+                        title_p = title + " | split by prediction"
+                        fname_p = grp_dir / f"{band_safe}_{grp}_{stat}_by_pred.png"
+
+                        _draw_comparison_table(
+                            stat_feats, real_vals, ms, pct_p, cs,
+                            title_p, fname_p,
+                            figsize_w=figsize_w * 1.7,
+                            row_height=row_height,
+                            dpi=dpi,
+                            col_header_colors=chc,
+                        )
+
+            # CASE B: pozostałe grupy → jedna tabela (bez rozbijania na stat)
+            else:
+                if sort_by_deviation:
+                    grp_feats = list(
+                        pct_df_full.loc[grp_feats].abs()
+                        .max(axis=1).sort_values(ascending=False).index
+                    )
+
+                title_grp = (
+                    f"{band} | {grp.replace('_', ' ')} "
+                    "– mean values vs REAL baseline"
+                )
+                fname_grp = grp_dir / f"{band_safe}_{grp}.png"
+
+                _draw_comparison_table(
+                    grp_feats, real_vals, means_v, pct_df_full, sources,
+                    title_grp, fname_grp,
+                    figsize_w=figsize_w,
+                    row_height=row_height,
+                    dpi=dpi,
+                    strip_stat_suffix=False,
+                )
+
+                ms, cs, chc = _build_pred_split(
+                    comp_df=band_df,
+                    feat_cols=grp_feats,
+                    sources=sources,
+                    model_col='model',
+                    pred_col='predicted_class',
+                    real_label='Real',
+                    fake_label='Fake',
+                )
+
+                if not ms.empty:
+                    pct_p = pd.DataFrame({
+                        c: np.where(
+                            real_vals[grp_feats] != 0,
+                            (ms.loc[c] - real_vals[grp_feats])
+                            / real_vals[grp_feats].abs() * 100.0,
+                            np.nan,
+                        ) if c in ms.index else np.nan
+                        for c in cs
+                    }, index=grp_feats)
+
+                    title_p = title_grp + " | split by prediction"
+                    fname_p = grp_dir / f"{band_safe}_{grp}_by_pred.png"
+
+                    _draw_comparison_table(
+                        grp_feats, real_vals, ms, pct_p, cs,
+                        title_p, fname_p,
+                        figsize_w=figsize_w * 1.7,
+                        row_height=row_height,
+                        dpi=dpi,
+                        col_header_colors=chc,
+                        strip_stat_suffix=False,
+                    )
+
+        print(f"✓ {band_root} done")
+
+MODEL_ORDER = ['REAL', 'ElevenLabs', 'SUNO', 'SUNO_PRO', 'UDIO']
+
+def plot_fbp_feature_comparison_per_sample_for_all(
+    features_df: pd.DataFrame,
+    fbp_root: Path,
+    output_dir: Path,
+    models: list[str] | None = None,
+) -> None:
+    """
+    Odpala plot_fbp_feature_comparison_per_sample dla każdej pary (model, track_stem),
+    analogicznie do wrappera dla AudioLIME.
+    """
+    if models is None:
+        models = MODEL_ORDER
+
+    if 'track_stem' not in features_df.columns:
+        raise ValueError("Brakuje kolumny 'track_stem' w features_df")
+
+    pairs = (
+        features_df[
+            (features_df['model'].isin(models)) &
+            features_df['track_stem'].notna()
+        ][['model', 'track_stem']]
+        .drop_duplicates()
+        .sort_values(['model', 'track_stem'])
+    )
+
+    print(f"[per-sample/all] Generating tables for {len(pairs)} (model, track_stem) pairs...")
+
+    for model_name, track_stem in pairs.itertuples(index=False):
+        print(f"[per-sample/all] -> {model_name} | {track_stem}")
+        plot_fbp_feature_comparison_per_sample(
+            features_df=features_df,
+            fbp_root=fbp_root,
+            output_dir=output_dir,
+            sample_name=track_stem,
+            source_type=model_name,
+        )
+
+def plot_fbp_feature_comparison_per_sample(
+    features_df: pd.DataFrame,
+    fbp_root: Path,
+    output_dir: Path,
+    sample_name: str,
+    source_type: str,
+    feature_groups: dict | None = None,
+    sort_by_deviation: bool = True,
+    figsize_w: float = 14.0,
+    row_height: float = 0.40,
+    dpi: int = 180,
+) -> None:
+    """
+    Per próbka (track_stem) × pasmo częstotliwości (freq_band):
+    tworzy tabelki porównania cech względem bazowego REAL,
+    w strukturze katalogów identycznej jak AudioLIME:
+
+    output_dir/
+      feature_comparison_tables/
+        vis_per_sample/
+          [source_type]/
+            [sample_name]/
+              [freq_band]/          # np. 20-100Hz
+                [Feature_Group]/    # np. Frequency_spectrum
+                  *.png
+    """
+
+    if feature_groups is None:
+        feature_groups = FEATURE_GROUPS_DEF
+
+    setup_professional_style()
+
+    def _feat_group(col):
+        for g, prefixes in feature_groups.items():
+            for p in prefixes:
+                if col.startswith(p):
+                    return g
+        return 'other'
+
+    # 1) Wczytaj FBP explanations i połącz z cechami
+    fbp_expl = load_fbp_bands_explanations(fbp_root)
+    if fbp_expl.empty:
+        print("⚠️ No FBP explanations – skipping per-sample.")
+        return
+
+    merge_cols = ['model', 'track', 'component', 'band_key']
+    full_df = pd.merge(
+        features_df,
+        fbp_expl,
+        on=merge_cols,
+        how='inner',
+        suffixes=('_feat', '_fbp'),
+    )
+    if full_df.empty:
+        print("[per-sample] Empty merge – nothing to plot.")
+        return
+
+    # freq_band z low_freq / high_freq (funkcja poprawiona wcześniej)
+    if 'freq_band' not in full_df.columns:
+        full_df = add_freq_band_from_band_key(full_df)
+
+    if 'track_stem' not in full_df.columns:
+        print("[per-sample] No 'track_stem' column – cannot locate sample.")
+        return
+
+    # 2) Meta vs feature columns
+    meta_cols = {
+        'model', 'track', 'band_key', 'data_type',
+        'component', 'importance', 'abs_importance',
+        'low_freq', 'high_freq', 'band_type', 'track_stem',
+        'prediction_score',
+    }
+    feature_cols = [
+        c for c in full_df.columns
+        if (c not in meta_cols and pd.api.types.is_numeric_dtype(full_df[c]))
+    ]
+    if not feature_cols:
+        print("[per-sample] No numeric feature columns.")
+        return
+
+    # 3) Root jak w AudioLIME
+    root_out = Path(output_dir) / "feature_comparison_tables"
+    vis_root = root_out / "vis_per_sample" / source_type / sample_name
+    vis_root.mkdir(parents=True, exist_ok=True)
+
+    # 4) Wszystkie pasma, w których istnieje ta próbka
+    sample_mask_global = (
+        (full_df['model'] == source_type) &
+        (full_df['track_stem'] == sample_name)
+    )
+    sample_rows = full_df[sample_mask_global]
+    if sample_rows.empty:
+        print(f"[per-sample] No rows for {source_type}/{sample_name}.")
+        return
+
+    bands = sorted(sample_rows['freq_band'].dropna().unique())
+    if not bands:
+        print(f"[per-sample] No freq_band for {source_type}/{sample_name}.")
+        return
+
+    for band in bands:
+        band_all = full_df[full_df['freq_band'] == band].copy()
+        band_sample = sample_rows[sample_rows['freq_band'] == band].copy()
+        if band_sample.empty:
+            continue
+
+        # 4a) baseline REAL – średnia po wszystkich REAL w danym paśmie
+        real_rows = band_all[band_all['model'] == 'REAL']
+        if real_rows.empty:
+            print(f"[per-sample] {band}: no REAL rows – skipping band.")
+            continue
+
+        real_vals = real_rows[feature_cols].mean(axis=0)
+
+        # 4b) wartości dla tej próbki w tym paśmie (może być kilka segmentów -> średnia)
+        sample_vals = band_sample[feature_cols].mean(axis=0)
+
+        valid = real_vals.dropna().index.intersection(sample_vals.dropna().index)
+        if valid.empty:
+            print(f"[per-sample] {band}: no overlapping non-NaN features.")
+            continue
+
+        realvals_valid = real_vals.loc[valid]
+        samplevals_valid = sample_vals.loc[valid]
+
+        sample_label = f"{source_type} | {sample_name}"
+        sources = [sample_label]
+
+        means_v = pd.DataFrame(
+            [samplevals_valid.values],
+            index=[sample_label],
+            columns=valid,
+        )
+
+        with np.errstate(divide="ignore", invalid="ignore"):
+            pct = np.where(
+                realvals_valid.values != 0,
+                (samplevals_valid.values - realvals_valid.values)
+                / np.abs(realvals_valid.values) * 100.0,
+                np.nan,
+            )
+        pct_df = pd.DataFrame(
+            {sample_label: pd.Series(pct, index=valid)}
+        )
+
+        # 4c) struktura katalogów – tak jak komponent w AudioLIME,
+        # tylko zamiast 'vocals' itp. używamy nazwy pasma
+        band_safe = str(band).replace(' ', '').replace('Hz', '')
+        band_root = vis_root / band_safe
+        band_root.mkdir(parents=True, exist_ok=True)
+
+        all_groups = list(feature_groups.keys()) + ['inne']
+
+        for grp in all_groups:
+            grp_feats = [c for c in valid if _feat_group(c) == grp]
+            if not grp_feats:
+                continue
+
+            grp_dir = band_root / grp
+            grp_dir.mkdir(parents=True, exist_ok=True)
+
+            # Frequency_spectrum → osobne tabelki dla min/mean/std/max
+            if grp in MULTI_STAT_GROUPS:
+                for stat in STAT_ORDER_LIST:
+                    stat_feats = [c for c in grp_feats if c.endswith(f"_{stat}")]
+                    if not stat_feats:
+                        continue
+
+                    if sort_by_deviation:
+                        stat_feats = list(
+                            pct_df.loc[stat_feats].abs()
+                            .max(axis=1).sort_values(ascending=False).index
+                        )
+
+                    title = (
+                        f"{band} | {grp.replace('_', ' ')} [{stat.upper()}] – "
+                        f"{sample_label} vs REAL baseline"
+                    )
+                    fname = grp_dir / f"{band_safe}_{grp}_{stat}.png"
+
+                    _draw_comparison_table(
+                        stat_feats,
+                        realvals_valid,
+                        means_v,
+                        pct_df,
+                        sources,
+                        title,
+                        fname,
+                        figsize_w=figsize_w,
+                        row_height=row_height,
+                        dpi=dpi,
+                    )
+
+            # inne grupy → jedna tabela
+            else:
+                if sort_by_deviation:
+                    grp_feats = list(
+                        pct_df.loc[grp_feats].abs()
+                        .max(axis=1).sort_values(ascending=False).index
+                    )
+
+                title = (
+                    f"{band} | {grp.replace('_', ' ')} – "
+                    f"{sample_label} vs REAL baseline"
+                )
+                fname = grp_dir / f"{band_safe}_{grp}.png"
+
+                _draw_comparison_table(
+                    grp_feats,
+                    realvals_valid,
+                    means_v,
+                    pct_df,
+                    sources,
+                    title,
+                    fname,
+                    figsize_w=figsize_w,
+                    row_height=row_height,
+                    dpi=dpi,
+                    strip_stat_suffix=False,
+                )
+
+    print(f"[per-sample] Done for {source_type} / {sample_name}")
+
+def plot_fbp_feature_correlations_by_freqband(
+    features_df: pd.DataFrame,
+    fbp_json_path: Path,
+    output_dir: Path,
+    importance_col: str = "importance",
+    freqband_col: str = "freq_band",
+):
+    """
+    Dla każdego pasma częstotliwości i każdej meta-grupy cech (Signal_energy,
+    Frequency_spectrum, Fundamental_Frequency_Pitch, Jitter_Shimmer,
+    Vocal_quality, Rhythm_and_temporal_features) liczy:
+      - r(feature, prediction_score) per model oraz dla all / generated / real
+      - r(feature, importance) per model oraz dla all / generated / real
+    i zapisuje dwie heatmapy (features x [modele + all + generated + real]) na grupę.
+    """
+
+    setup_professional_style()
+    sns.set_theme(style="whitegrid")
+
+    # 1. Wczytanie FBP i merge z cechami – analogicznie do innych funkcji
+    fbp_df = load_fbp_bands_explanations(fbp_json_path)
+
+    merge_cols = ["model", "track", "component", "band_key"]
+    full_df = pd.merge(
+        features_df,
+        fbp_df,
+        on=merge_cols,
+        how="inner",
+        suffixes=("_feat", "_fbp"),
+    )
+
+    # Ujednolicenie kolumn importance / prediction_score po merge
+    if "importance_fbp" in full_df.columns:
+        full_df["importance"] = full_df["importance_fbp"]
+    elif "importance_y" in full_df.columns:
+        full_df["importance"] = full_df["importance_y"]
+    elif "importance_x" in full_df.columns and "importance" not in full_df.columns:
+        full_df["importance"] = full_df["importance_x"]
+
+    if "prediction_score_fbp" in full_df.columns:
+        full_df["prediction_score"] = full_df["prediction_score_fbp"]
+
+    # Dodanie freq_band jeśli jeszcze nie istnieje
+    if freqband_col not in full_df.columns:
+        full_df = add_freq_band_from_band_key(full_df)
+
+    needed_cols = ["model", freqband_col, "prediction_score", "importance", "data_type"]
+    missing = [c for c in needed_cols if c not in full_df.columns]
+    if missing:
+        print(f"⚠️ Brak kolumn {missing} – nie mogę policzyć korelacji cech.")
+        return
+
+    df = full_df.dropna(subset=["prediction_score", "importance"]).copy()
+    if df.empty:
+        print("⚠️ Brak danych po dropna – pomijam korelacje cech.")
+        return
+
+    # Kolejność modeli spójna z resztą projektu
+    model_order = ["ElevenLabs", "REAL", "SUNO", "SUNO_PRO", "UDIO"]
+    models_present = [m for m in model_order if m in df["model"].unique()]
+
+    if not models_present:
+        print("⚠️ Brak modeli po filtracji – nic do narysowania.")
+        return
+
+    # 2. Zbudowanie meta-grup cech wg FEATURE_GROUPS_DEF
+    meta_cols = {
+        "model", "track", "band_key", "data_type", "component",
+        "prediction_score", "importance", "abs_importance",
+        "low", "high", "low_freq", "high_freq", "band_type",
+        "track_stem", freqband_col,
+    }
+
+    all_feature_cols = [
+        c for c in df.columns
+        if c not in meta_cols
+        and df[c].dtype in (np.float64, np.float32, np.int64, np.int32)
+        and df[c].notna().sum() > 0
+    ]
+
+    from collections import defaultdict
+    featuregroups = defaultdict(list)  # group_name -> list[feature_col]
+
+    for col in all_feature_cols:
+        group_name = _assign_feature_group(col)
+        featuregroups[group_name].append(col)
+
+    # opcjonalnie: usuwamy "Other", jeśli pusta
+    if "Other" in featuregroups and not featuregroups["Other"]:
+        featuregroups.pop("Other", None)
+
+    if not featuregroups:
+        print("⚠️ Brak numerycznych cech przypisanych do meta‑grup.")
+        return
+
+    base_out = Path(output_dir) / "fbp_feature_correlations"
+    base_out.mkdir(parents=True, exist_ok=True)
+
+    # Kolejność pasm – rosnące od dolnej granicy
+    bands = sorted(
+        [b for b in df[freqband_col].dropna().unique().tolist() if b != "other"],
+        key=lambda x: float(str(x).split("-")[0]) if "-" in str(x) else 1e9,
+    )
+
+    print(f"Processing {len(bands)} frequency bands for grouped feature correlations...")
+
+    for band in bands:
+        band_df = df[df[freqband_col] == band].copy()
+        if band_df.empty:
+            print(f"Skipping empty band {band}")
+            continue
+
+        bandsafe = str(band).replace(" ", "").replace("Hz", "")
+        band_base_out = base_out / bandsafe
+        band_base_out.mkdir(parents=True, exist_ok=True)
+
+        print(f"  Band {band}: {len(featuregroups)} meta-groups")
+
+        # definicja dodatkowych kontekstów: all / generated / real
+        context_specs = [
+            ("all", band_df),
+            ("generated", band_df[band_df["data_type"] == "GENERATED"]),
+            ("real", band_df[band_df["data_type"] == "REAL"]),
+        ]
+
+        for group_name, feature_cols in sorted(featuregroups.items()):
+            if not feature_cols:
+                continue
+
+            # kolumny: modele + all / generated / real
+            col_labels = models_present + [name for name, _ in context_specs]
+
+            # macierze: wiersze = konkretne cechy z tej meta-grupy, kolumny = modele/konteksty
+            corr_feat_vs_pred = pd.DataFrame(
+                index=feature_cols,
+                columns=col_labels,
+                dtype=float,
+            )
+            corr_feat_vs_imp = pd.DataFrame(
+                index=feature_cols,
+                columns=col_labels,
+                dtype=float,
+            )
+
+            for feature in feature_cols:
+                # 1) per-model
+                for model in models_present:
+                    mdf = band_df[band_df["model"] == model]
+
+                    if feature not in mdf.columns or len(mdf) < 2:
+                        corr_feat_vs_pred.loc[feature, model] = np.nan
+                        corr_feat_vs_imp.loc[feature, model] = np.nan
+                        continue
+
+                    x = mdf[feature].to_numpy(dtype=float)
+                    y_pred = mdf["prediction_score"].to_numpy(dtype=float)
+                    y_imp = mdf["importance"].to_numpy(dtype=float)
+
+                    # r(feature, prediction_score)
+                    if np.std(x) == 0 or np.std(y_pred) == 0:
+                        corr_feat_vs_pred.loc[feature, model] = np.nan
+                    else:
+                        try:
+                            corr_feat_vs_pred.loc[feature, model] = float(
+                                np.corrcoef(x, y_pred)[0, 1]
+                            )
+                        except Exception:
+                            corr_feat_vs_pred.loc[feature, model] = np.nan
+
+                    # r(feature, importance)
+                    if np.std(x) == 0 or np.std(y_imp) == 0:
+                        corr_feat_vs_imp.loc[feature, model] = np.nan
+                    else:
+                        try:
+                            corr_feat_vs_imp.loc[feature, model] = float(
+                                np.corrcoef(x, y_imp)[0, 1]
+                            )
+                        except Exception:
+                            corr_feat_vs_imp.loc[feature, model] = np.nan
+
+                # 2) konteksty: all / generated / real
+                for ctx_name, ctx_df in context_specs:
+                    mdf = ctx_df
+                    if feature not in mdf.columns or len(mdf) < 2:
+                        corr_feat_vs_pred.loc[feature, ctx_name] = np.nan
+                        corr_feat_vs_imp.loc[feature, ctx_name] = np.nan
+                        continue
+
+                    x = mdf[feature].to_numpy(dtype=float)
+                    y_pred = mdf["prediction_score"].to_numpy(dtype=float)
+                    y_imp = mdf["importance"].to_numpy(dtype=float)
+
+                    # r(feature, prediction_score)
+                    if np.std(x) == 0 or np.std(y_pred) == 0:
+                        corr_feat_vs_pred.loc[feature, ctx_name] = np.nan
+                    else:
+                        try:
+                            corr_feat_vs_pred.loc[feature, ctx_name] = float(
+                                np.corrcoef(x, y_pred)[0, 1]
+                            )
+                        except Exception:
+                            corr_feat_vs_pred.loc[feature, ctx_name] = np.nan
+
+                    # r(feature, importance)
+                    if np.std(x) == 0 or np.std(y_imp) == 0:
+                        corr_feat_vs_imp.loc[feature, ctx_name] = np.nan
+                    else:
+                        try:
+                            corr_feat_vs_imp.loc[feature, ctx_name] = float(
+                                np.corrcoef(x, y_imp)[0, 1]
+                            )
+                        except Exception:
+                            corr_feat_vs_imp.loc[feature, ctx_name] = np.nan
+
+            # jeśli cała meta-grupa ma same NaN, pomijamy
+            if corr_feat_vs_pred.isna().all().all() and corr_feat_vs_imp.isna().all().all():
+                print(f"    SKIP group {group_name} – all NaN")
+                continue
+
+            group_safe = group_name.replace(" ", "_")
+            group_out_dir = band_base_out / group_safe
+            group_out_dir.mkdir(parents=True, exist_ok=True)
+
+            # Heatmapa: r(feature, prediction_score) z annot
+            if not corr_feat_vs_pred.isna().all().all():
+                plt.figure(figsize=(10, max(4, 0.4 * len(feature_cols))))
+                sns.heatmap(
+                    corr_feat_vs_pred,
+                    annot=True,
+                    fmt=".2f",
+                    vmin=-1.0,
+                    vmax=1.0,
+                    center=0.0,
+                    cmap="coolwarm",
+                    linewidths=0.4,
+                    linecolor="white",
+                    cbar_kws={"label": "Pearson r"},
+                )
+                plt.title(f"{band} – {group_name} : r(feature, prediction)")
+                plt.xlabel("Model / subset")
+                plt.ylabel("Feature")
+                plt.tight_layout()
+                out_pred = group_out_dir / f"{bandsafe}_{group_safe}_feature_vs_prediction_r.png"
+                plt.savefig(out_pred, dpi=300, bbox_inches="tight", facecolor="white")
+                plt.close()
+                print(f"    ✓ Saved: {out_pred}")
+
+            # Heatmapa: r(feature, importance) z annot
+            if not corr_feat_vs_imp.isna().all().all():
+                plt.figure(figsize=(10, max(4, 0.4 * len(feature_cols))))
+                sns.heatmap(
+                    corr_feat_vs_imp,
+                    annot=True,
+                    fmt=".2f",
+                    vmin=-1.0,
+                    vmax=1.0,
+                    center=0.0,
+                    cmap="coolwarm",
+                    linewidths=0.4,
+                    linecolor="white",
+                    cbar_kws={"label": "Pearson r"},
+                )
+                plt.title(f"{band} – {group_name} : r(feature, importance)")
+                plt.xlabel("Model / subset")
+                plt.ylabel("Feature")
+                plt.tight_layout()
+                out_imp = group_out_dir / f"{bandsafe}_{group_safe}_feature_vs_importance_r.png"
+                plt.savefig(out_imp, dpi=300, bbox_inches="tight", facecolor="white")
+                plt.close()
+                print(f"    ✓ Saved: {out_imp}")
 
 def main():
     args = parse_args()
@@ -1815,6 +2838,7 @@ def main():
     print(f"✓ Models: {features_df['model'].value_counts().to_dict()}\n")
 
     features_df = add_freq_band_from_band_key(features_df)
+    features_df = features_df[features_df['freq_band'].notna()]
 
     # viz_component_pos_neg_boxplots(
     #     features_df,
@@ -1831,16 +2855,34 @@ def main():
     #     base_output_folder=output_root,
     # )
 
-    plot_fbp_predictions_influence_features(
-        features_df=features_df, 
-        fbp_json_path=Path(explanations_path), 
-        output_dir=output_root
-    )
+    # plot_fbp_predictions_influence_features(
+    #     features_df=features_df, 
+    #     fbp_json_path=Path(explanations_path), 
+    #     output_dir=output_root
+    # )
 
-    plot_fbp_3rows_multicolumn(
+    # plot_fbp_3rows_multicolumn(
+    #     features_df=features_df,
+    #     fbp_json_path=Path(explanations_path),
+    #     output_dir=output_root
+    # )
+
+    # plot_fbp_feature_comparison_tables_by_freq_band(
+    #     features_df=features_df,
+    #     fbp_root=Path(explanations_path),
+    #     output_dir=output_root,
+    # )
+
+    # plot_fbp_feature_comparison_per_sample_for_all(
+    #     features_df=features_df,
+    #     fbp_root=Path(explanations_path),
+    #     output_dir=output_root,
+    # )
+
+    plot_fbp_feature_correlations_by_freqband(
         features_df=features_df,
         fbp_json_path=Path(explanations_path),
-        output_dir=output_root
+        output_dir=output_root,
     )
 
 if __name__ == "__main__":
