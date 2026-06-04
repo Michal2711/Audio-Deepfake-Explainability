@@ -42,12 +42,12 @@ bands:
   # Band presets (Hz)
   presets:
     default:
-      - [20, 100]
-      - [100, 250]
-      - [250, 2000]
-      - [2000, 4000]
-      - [4000, 8000]
-      - [8000, 16000]
+      - [20, 100]         # sub-bass
+      - [100, 250]        # bass
+      - [250, 800]        # low-mid
+      - [800, 2000]       # mid
+      - [2000, 4000]      # high-mid / presence
+      - [4000, 8000]      # brilliance
     detailed_voice:
       - [20, 60]
       - [60, 250]
@@ -73,7 +73,7 @@ bands:
       - [16000, 21000]
 
 spectrogram:
-  sr: 44100
+  sr: 16000
   duration: 120
   n_fft: 2048
   hop_length: 512
@@ -93,12 +93,12 @@ explainability:
   separation_targets: ['vocals0', 'drums0', 'bass0', 'other0'] # Depends on the model used
 
   # Normalization of loudness after iSTFT
-  normalize_loudness: false
+  normalize_loudness: true
   lufs: -14
 
 output:
   result_path: "results/FBP/FakeRealMusicOriginal/"
-  experiment_name: "FBP_default_preset_rel_stft_att_0.25_mixture"
+  experiment_name: "FBP_default_preset_rel_stft_att_0.25_mixture_normalized_rms"
 
 # Checkpoint
 checkpoint:
