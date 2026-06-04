@@ -105,20 +105,35 @@ def visualize_explanations(explanations, output_dir="explanations_visualizations
                   [c for c in components_present if c not in base_component_order]
     
     # 1. Average Component Influence
-    plt.figure(figsize=(12, 6))
+    fig, ax = plt.subplots(figsize=(12, 6))
     grouped = df.groupby(['component', 'data_type'])['influence'].mean().unstack()
     for col in ['real', 'generated']:
         if col not in grouped.columns:
             grouped[col] = np.nan
     grouped = grouped.reindex(component_order)
-    
-    ax = grouped.plot(kind='bar', color={'real': 'blue', 'generated': 'red'})
-    plt.title('Mean Component Influence on Model Decisions')
-    plt.ylabel('Mean Influence')
-    plt.xlabel('Audio Component')
-    plt.xticks(rotation=0)
-    plt.legend(title='Data Type')
-    plt.grid(axis='y', linestyle='--', alpha=0.7)
+
+    grouped.plot(kind='bar', color={'real': 'blue', 'generated': 'red'}, ax=ax)
+
+    for bar in ax.patches:
+        height = bar.get_height()
+        if np.isnan(height) or height == 0:
+            continue
+        va     = 'bottom' if height >= 0 else 'top'
+        offset = 0.002 if height >= 0 else -0.002
+        ax.text(
+            bar.get_x() + bar.get_width() / 2,
+            height + offset,
+            f'{height:.3f}',
+            ha='center', va=va,
+            fontsize=7.5, fontweight='bold', color='black',
+        )
+
+    ax.set_title('Mean Component Influence on Model Decisions')
+    ax.set_ylabel('Mean Influence')
+    ax.set_xlabel('Audio Component')
+    ax.set_xticklabels(ax.get_xticklabels(), rotation=0)
+    ax.legend(title='Data Type')
+    ax.grid(axis='y', linestyle='--', alpha=0.7)
     plt.tight_layout()
     plt.savefig(f"{output_dir}/average_component_influence.png", dpi=300)
     plt.close()
@@ -189,7 +204,7 @@ def visualize_explanations(explanations, output_dir="explanations_visualizations
     plt.close()
 
     # 4. Correlation r: influence vs probability
-    plt.figure(figsize=(10, 6))
+    fig, ax = plt.subplots(figsize=(10, 6))
 
     corr = df.groupby(['component', 'data_type']).apply(
         lambda g: g['influence'].corr(g['probability'])
@@ -198,23 +213,36 @@ def visualize_explanations(explanations, output_dir="explanations_visualizations
     for col in ['real', 'generated']:
         if col not in corr.columns:
             corr[col] = np.nan
-
     corr = corr.reindex(component_order)
 
-    ax = corr.plot(
+    corr.plot(
         kind='bar',
-        ax=plt.gca(),
-        ylim=(-1, 1),
+        ax=ax,
+        ylim=(-1.15, 1.15),
         color={'real': 'blue', 'generated': 'red'}
     )
 
-    plt.axhline(0, color='black', linewidth=1)
-    plt.title('Pearson r: component influence vs fake probability')
-    plt.ylabel('Correlation r')
-    plt.xlabel('Audio component')
-    plt.xticks(rotation=0)
-    plt.legend(title='Data type')
-    plt.grid(axis='y', linestyle='--', alpha=0.7)
+    for bar in ax.patches:
+        height = bar.get_height()
+        if np.isnan(height) or height == 0:
+            continue
+        va     = 'bottom' if height >= 0 else 'top'
+        offset = 0.02 if height >= 0 else -0.02
+        ax.text(
+            bar.get_x() + bar.get_width() / 2,
+            height + offset,
+            f'{height:.2f}',
+            ha='center', va=va,
+            fontsize=7.5, fontweight='bold', color='black',
+        )
+
+    ax.axhline(0, color='black', linewidth=1)
+    ax.set_title('Pearson r: component influence vs fake probability')
+    ax.set_ylabel('Correlation r')
+    ax.set_xlabel('Audio component')
+    ax.set_xticklabels(ax.get_xticklabels(), rotation=0)
+    ax.legend(title='Data type')
+    ax.grid(axis='y', linestyle='--', alpha=0.7)
     plt.tight_layout()
     plt.savefig(f"{output_dir}/correlation_r_influence_probability.png", dpi=300)
     plt.close()
@@ -391,7 +419,7 @@ def visualize_explanations_by_model(explanations, output_dir="explanations_visua
         ordered=True
     )
 
-    plt.figure(figsize=(16, 8))
+    fig, ax = plt.subplots(figsize=(16, 8))
     sns.barplot(
         data=corr_df,
         x='model',
@@ -399,16 +427,33 @@ def visualize_explanations_by_model(explanations, output_dir="explanations_visua
         hue='component',
         hue_order=[c for c in component_order if c in df['component'].unique()],
         order=[m for m in model_order if m in df['model'].unique()],
-        palette='viridis'
+        palette='viridis',
+        ax=ax,
     )
 
-    plt.axhline(0, color='black', linewidth=1)
-    plt.ylim(-1, 1)
-    plt.title('Pearson r: component influence vs fake probability per model')
-    plt.ylabel('Correlation r')
-    plt.xlabel('Model')
-    plt.legend(title='Component', bbox_to_anchor=(1.05, 1), loc='upper left')
-    plt.grid(axis='y', alpha=0.3)
+    # wartości nad/pod słupkami
+    for bar in ax.patches:
+        height = bar.get_height()
+        if np.isnan(height) or height == 0:
+            continue
+        x_pos  = bar.get_x() + bar.get_width() / 2
+        # etykieta powyżej słupka dla dodatnich, poniżej dla ujemnych
+        va     = 'bottom' if height >= 0 else 'top'
+        offset = 0.02 if height >= 0 else -0.02
+        ax.text(
+            x_pos, height + offset,
+            f'{height:.2f}',
+            ha='center', va=va,
+            fontsize=7.5, fontweight='bold', color='black',
+        )
+
+    ax.axhline(0, color='black', linewidth=1)
+    ax.set_ylim(-1.15, 1.15)   # trochę więcej miejsca na etykiety
+    ax.set_title('Pearson r: component influence vs fake probability per model')
+    ax.set_ylabel('Correlation r')
+    ax.set_xlabel('Model')
+    ax.legend(title='Component', bbox_to_anchor=(1.05, 1), loc='upper left')
+    ax.grid(axis='y', alpha=0.3)
     plt.tight_layout()
     plt.savefig(f"{output_dir}/correlation_r_per_model.png", dpi=300)
     plt.close()
