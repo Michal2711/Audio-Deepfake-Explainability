@@ -526,6 +526,14 @@ class FrequencyBandPerturbation:
         with open(meta_path, "w", encoding="utf-8") as f:
             json.dump(metadata, f, indent=2, ensure_ascii=False)
 
+    def _roundtrip(self, sig: np.ndarray) -> np.ndarray:
+        """STFT -> iSTFT - same path as perturbatins, without any masking"""
+        S, _ = self._compute_spectrogram(sig)
+        y = self._invert_spectrogram(S)
+        if self.normalize_loudness:
+            y = match_rms(sig, y)
+        return y
+
     @timed("Computing importance for single component")
     def _compute_component_importance(
         self,
@@ -541,7 +549,8 @@ class FrequencyBandPerturbation:
     ) -> Optional[FBDResult]:
         
         try:
-            orig_prob = self._predict(sig)
+            raw_prob = self._predict(sig)
+            orig_prob = self._predict(self._roundtrip(sig))
         except Exception as pred_err:
             error_msg = (
                 f"Prediction error for component {component_name}: "
