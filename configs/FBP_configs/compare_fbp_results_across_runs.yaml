@@ -1,9 +1,11 @@
 # configs/AudioLIME_configs/compare_audiolime_results_across_runs.yaml
 
 files:
-  - "results/FBP/FakeRealMusicOriginal/FBP_default_preset_rel_stft_att_0.25_mixture/"
-  - "results/FBP/FakeRealMusicOriginalNormalized/minus14/base/FBP_default_preset_rel_stft_att_0.25_mixture/"
-  - "results/FBP/FakeRealMusicOriginalNormalized/minus23/base/FBP_default_preset_rel_stft_att_0.25_mixture/"
+  - results/FBP/FakeRealMusicOriginal/FBP_default_preset_rel_stft_att_0.0_mixture_normalized_rms/
+  - results/FBP/FakeRealMusicOriginal/FBP_default_preset_rel_stft_att_0.1_mixture_normalized_rms/
+  - results/FBP/FakeRealMusicOriginal/FBP_default_preset_rel_stft_att_0.25_mixture_normalized_rms/
+  - results/FBP/FakeRealMusicOriginal/FBP_default_preset_rel_stft_att_0.5_mixture_normalized_rms/
+  - results/FBP/FakeRealMusicOriginal/FBP_default_preset_rel_stft_att_0.75_mixture_normalized_rms/
 
 models:
   - ElevenLabs
@@ -13,4 +15,4 @@ models:
   - REAL
 
 output:
-  result_path: "results/FBP/Runs_comparison/FBP_default_preset_rel_stft_att_0.25_mixture"
+  result_path: "results/FBP/Runs_comparison/FBP_default_preset_attenuation_comparison/"

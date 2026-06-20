@@ -1,15 +1,18 @@
 dataset:
   # dictionary with results of occlusion explainability experiment
-  fbp_result_path: "results/FBP/FakeRealMusicOriginal/FBP_default_preset_rel_stft_att_0.25_mixture"
+  fbp_result_path: "results/FBP/FakeRealMusicOriginal/FBP_high_resolution_preset_rel_stft_att_0.0_mixture_normalized_rms"
+  base_path: "Data/FakeRealMusicOriginal"
 
 output:
   # dictionary where to save extracted features from occlusion bands
-  result_path: "results/FBP/FakeRealMusicOriginal/FBP_default_preset_rel_stft_att_0.25_mixture/fbp_features"
+  result_path: "results/FBP/FakeRealMusicOriginal/FBP_high_resolution_preset_rel_stft_att_0.0_mixture_normalized_rms/fbp_features"
   experiment_name: "fbp_bands"
 
 audio:
-  samplerate: 44100
+  samplerate: 16000
+  n_fft: 2048
+  hop_length: 512
 
 fbp_bands:
   components: ["mixture"]  # available: mixture, vocals0, bass0, drums0, other0
-  version: "reversed"  # available: separated, reversed
+  # version: "reversed"  # available: separated, reversed

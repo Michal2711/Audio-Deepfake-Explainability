@@ -29,7 +29,7 @@ bands:
   preset: "default"   # default | detailed_voice | high_resolution
 
   # Leaving some energy in the band (0.0 = mute; 1.0 = no change)
-  attenuation: 0.25
+  attenuation: 0.75
 
   # Transition definition (edge smoothing)
   transition:
@@ -62,15 +62,13 @@ bands:
       - [60, 100]
       - [100, 250]
       - [250, 500]
-      - [500, 1000]
-      - [1000, 2000]
+      - [500, 800]
+      - [800, 1400]
+      - [1400, 2000]
       - [2000, 4000]
-      - [4000, 6000]
+      - [4000, 5000]
+      - [5000, 6000]
       - [6000, 8000]
-      - [8000, 10000]
-      - [10000, 12000]
-      - [12000, 16000]
-      - [16000, 21000]
 
 spectrogram:
   sr: 16000
@@ -98,7 +96,7 @@ explainability:
 
 output:
   result_path: "results/FBP/FakeRealMusicOriginal/"
-  experiment_name: "FBP_default_preset_rel_stft_att_0.25_mixture_normalized_rms"
+  experiment_name: "FBP_default_preset_rel_stft_att_0.75_mixture_normalized_rms"
 
 # Checkpoint
 checkpoint:

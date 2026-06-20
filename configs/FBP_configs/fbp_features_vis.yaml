@@ -1,11 +1,17 @@
-data:
-  features_path: "results/FBP/FakeRealMusicOriginal/FBP_default_preset_rel_stft_att_0.25_mixture/fbp_features/"
+# data:
+#   features_path: "results/FBP/FakeRealMusicOriginal/FBP_default_preset_rel_stft_att_0.25_mixture/fbp_features/"
 
-explanations_data:
-  explanations_path: "results/FBP/FakeRealMusicOriginal/FBP_default_preset_rel_stft_att_0.25_mixture/"
+# explanations_data:
+#   explanations_path: "results/FBP/FakeRealMusicOriginal/FBP_default_preset_rel_stft_att_0.25_mixture/"
+
+# output:
+#   result_path: "results/FBP/FakeRealMusicOriginal/FBP_default_preset_rel_stft_att_0.25_mixture/fbp_features/"
+
+# fbp_band_features:
+#   version: "separated"
+
+profile:
+  profile_path: "results/FBP/FakeRealMusicOriginal/FBP_default_preset_rel_stft_att_0.0_mixture_normalized_rms/fbp_features/fbp_bands/fbp_band_profile.json"
 
 output:
-  result_path: "results/FBP/FakeRealMusicOriginal/FBP_default_preset_rel_stft_att_0.25_mixture/fbp_features/"
-
-fbp_band_features:
-  version: "separated"
+  result_path: "results/FBP/FakeRealMusicOriginal/FBP_default_preset_rel_stft_att_0.0_mixture_normalized_rms/fbp_features/fbp_visualizations"
