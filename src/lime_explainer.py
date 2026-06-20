@@ -391,20 +391,24 @@ def explain_predictions_separate(
                     model_name="spleeter:4stems"
                 )
 
-                explainer = LimeAudioExplainer(kernel_width=0.25)
+                explainer = LimeAudioExplainer(kernel_width=0.25, random_state=42)
                 
+                FAKE = 1  # Index for the 'Fake' class in the prediction output
+
                 explanation = explainer.explain_instance(
                     factorization=factorization,
                     predict_fn=lambda x: predict_fn_unified(x, predictor),
-                    num_samples=num_samples_lime,
-                    top_labels=1
+                    num_samples="exhaustive",  # Use all possible combinations of components
+                    labels=[FAKE]
                 )
                 
-                weights = explanation.local_exp[explanation.top_labels[0]]
-                influences = {
-                    component: weight[1] 
-                    for component, weight in zip(factorization._components_names, weights)
-                }
+                names = factorization._components_names
+                influences: dict[str, float] = {names[idx]: float(w) for idx, w in explanation.local_exp[FAKE]}
+                # weights = explanation.local_exp[explanation.top_labels[0]]
+                # influences = {
+                #     component: weight[1] 
+                #     for component, weight in zip(factorization._components_names, weights)
+                # }
 
                 top_components = sorted(influences.items(), key=lambda x: abs(x[1]), reverse=True)
                 
@@ -415,11 +419,18 @@ def explain_predictions_separate(
 
                 sample_key = re.sub(r'[^a-zA-Z0-9_\-]', '_', Path(audio_files[i]).stem)
 
+                fidelity = {
+                    "local_r2": float(explanation.score[FAKE]),
+                    "intercept": float(explanation.intercept[FAKE]),
+                    "local_pred": float(np.ravel(explanation.local_pred[FAKE])[0])
+                }
+
                 sample_info[sample_key] = {
                     'file_path': str(audio_files[i]),
                     'model_prediction': fake_prob,
                     'predicted_class': predicted_class,
                     'component_influences': influences,
+                    "fidelity": fidelity,
                 }
 
                 orig_filename = Path(audio_files[i]).stem
@@ -487,7 +498,7 @@ def run_lime_experiment_safe(
     explain=False, 
     max_samples_explain=5, 
     dataset_path='../../Data/FakeRealMusic', 
-    num_samples_lime=500,
+    num_samples_lime=500, # Set to "exhaustive" to use all combinations (only for small number of components, e.g. 4)
     models_to_explain=['ElevenLabs', 'REAL', 'SUNO', 'SUNO_PRO', 'UDIO'],
     ids_to_explain=[0,1,2,3,4,5,6,7,8,9],
     checkpoint_dir: Optional[str | Path] = None,

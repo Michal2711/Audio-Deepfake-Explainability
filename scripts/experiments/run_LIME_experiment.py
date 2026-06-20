@@ -33,7 +33,10 @@ from lime_explainer import (
 from lime_visualizations import (
     visualize_explanations,
     visualize_explanations_by_model,
-    visualize_per_sample_explanations
+    visualize_per_sample_explanations,
+    visualize_predictions_and_influences_grid,
+    visualize_spearman_correlation,
+    visualize_spearman_correlation_per_model
 )
 from sonics_api import LocalSonnics, RemoteSonnics
 from lime_explainer import load_existing_explanations
@@ -227,6 +230,7 @@ def main():
         viz_path_overall = result_path / experiment_name / "overall_visualizations"
         try:
             visualize_explanations(explanations, output_dir=str(viz_path_overall))
+            visualize_spearman_correlation(explanations, output_dir=str(viz_path_overall))
             print(f"✅ Overall visualizations: {viz_path_overall}")
         except Exception as e:
             print(f"⚠️  Error in overall visualizations: {e}")
@@ -235,6 +239,11 @@ def main():
         viz_path_per_model = result_path / experiment_name / "visualizations_per_model"
         try:
             visualize_explanations_by_model(explanations, output_dir=str(viz_path_per_model))
+            visualize_predictions_and_influences_grid(
+                explanations,
+                output_dir=str(viz_path_per_model)
+            )
+            visualize_spearman_correlation_per_model(explanations, output_dir=str(viz_path_per_model))
             print(f"✅ Per-model visualizations: {viz_path_per_model}")
         except Exception as e:
             print(f"⚠️  Error in per-model visualizations: {e}")

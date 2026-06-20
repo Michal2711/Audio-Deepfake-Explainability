@@ -10,7 +10,8 @@ from pathlib import Path
 from collections import defaultdict
 import yaml
 import matplotlib.patches as mpatches
-from matplotlib.colors import to_rgba
+# from matplotlib.colors import to_rgb
+from typing import Optional, List
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
@@ -2233,13 +2234,11 @@ def plot_feature_comparison_per_sample(
                   [component]_ALL_FEATURES.png
     """
 
-    # 0. Konfiguracja i przygotowanie
     if feature_groups is None:
         feature_groups = FEATURE_GROUPS_DEF
 
     setup_professional_style()
 
-    # Wczytaj AudioLIME explanations i połącz z cechami – tak jak w plotfeaturecomparisontable
     lime_df = load_audiolime_explanations(lime_json_path)
     full_df = pd.merge(
         features_df,
@@ -2252,7 +2251,6 @@ def plot_feature_comparison_per_sample(
         print("Merged DataFrame is empty – nothing to plot in per-sample comparison.")
         return
 
-    # Kolumny meta vs kolumny z cechami (kopiowane z plotfeaturecomparisontable)
     meta = [
         model_col, component_col, "track", "track_id", "component_key",
         "data_type", "data_type_str", "component_type",
@@ -2270,7 +2268,6 @@ def plot_feature_comparison_per_sample(
         print("No numeric feature columns found for per-sample comparison.")
         return
 
-    # Funkcja przypisująca kolumnę do grupy cech (jak w plotfeaturecomparisontable)
     def featgroup(col: str) -> str:
         for g, pre_fixes in feature_groups.items():
             for p in pre_fixes:
@@ -2278,32 +2275,26 @@ def plot_feature_comparison_per_sample(
                     return g
         return "inne"
 
-    # Komponenty tak jak w reszcie skryptu
     components = ["vocals0", "drums0", "bass0", "other0"]
 
-    # Root dla tabel porównawczych
     root_out = output_dir / "feature_comparison_tables"
-    # Root dla wizualizacji per próbka
     vis_root = root_out / "vis_per_sample" / source_type / sample_name
     vis_root.mkdir(parents=True, exist_ok=True)
 
-    # 1. Iteracja po komponentach
     for comp in components:
-        comp_name = comp.replace("0", "")  # vocals0 -> vocals, itp.
+        comp_name = comp.replace("0", "")
 
         comp_df = full_df[full_df[component_col] == comp].copy()
         if comp_df.empty:
             print(f"[per-sample] No data for component {comp} – skipping.")
             continue
 
-        # 1a. Średnie REAL dla tego komponentu – baza "naturalna"
         means = comp_df.groupby(model_col)[all_feat_cols].mean()
         if "REAL" not in means.index:
             print(f"[per-sample] No REAL rows for component {comp} – skipping.")
             continue
-        real_vals = means.loc["REAL"]  # Series (features -> value)
+        real_vals = means.loc["REAL"]
 
-        # 1b. Dane dla pojedynczej próbki (model = source_type, track_stem = sample_name)
         sample_mask = (
             (comp_df[model_col] == source_type) &
             (comp_df["track_stem"] == sample_name)
@@ -2314,10 +2305,8 @@ def plot_feature_comparison_per_sample(
             print(f"[per-sample] No rows for {source_type} / {sample_name} / {comp} – skipping.")
             continue
 
-        # Jeśli jest więcej niż jeden rekord, bierzemy średnią (np. kilka segmentów)
-        sample_vals = sample_df.mean(axis=0)  # Series
+        sample_vals = sample_df.mean(axis=0)
 
-        # 1c. Wyrzuć cechy, gdzie REAL lub próbka ma NaN
         valid = real_vals.dropna().index.intersection(sample_vals.dropna().index)
         if not len(valid):
             print(f"[per-sample] No valid overlapping features for {source_type} / {sample_name} / {comp}.")
@@ -2326,7 +2315,6 @@ def plot_feature_comparison_per_sample(
         realvals_valid = real_vals.loc[valid]
         samplevals_valid = sample_vals.loc[valid]
 
-        # 1d. Przygotuj struktury pod _draw_comparison_table
         sample_label = f"{source_type} | {sample_name}"
         sources = [sample_label]
 
@@ -2336,7 +2324,6 @@ def plot_feature_comparison_per_sample(
             columns=valid
         )
 
-        # Procentowe odchylenia względem REAL
         with np.errstate(divide="ignore", invalid="ignore"):
             pct = np.where(
                 realvals_valid.values != 0,
@@ -2348,11 +2335,9 @@ def plot_feature_comparison_per_sample(
             {sample_label: pd.Series(pct, index=valid)}
         )
 
-        # 2. Struktura katalogów: .../vis_per_sample/[source_type]/[sample_name]/[component]/...
         comp_root = vis_root / comp_name
         comp_root.mkdir(parents=True, exist_ok=True)
 
-        # 2a. Tabele dla poszczególnych grup cech
         all_groups = list(feature_groups.keys()) + ["inne"]
         for grp in all_groups:
             grp_feats = [c for c in valid if featgroup(c) == grp]
@@ -2389,10 +2374,8 @@ def plot_feature_comparison_per_sample(
                 strip_stat_suffix=False,
             )
 
-        # 2b. Jedna tabela z wszystkimi cechami
         all_valid_feats = list(valid)
         if sort_by_deviation:
-            # sortowanie po maks. |% odchylenia|
             deviations = pct_df.abs().max(axis=1)
             all_valid_feats = list(deviations.sort_values(ascending=False).index)
 
@@ -2441,9 +2424,8 @@ def plot_feature_comparison_per_sample_for_all(
     """
 
     if models is None:
-        models = MODEL_ORDER  # ograniczamy do znanych modeli
+        models = MODEL_ORDER
 
-    # bierzemy unikalne pary (model, track_stem)
     if "track_stem" not in features_df.columns:
         raise ValueError("Brakuje kolumny 'track_stem' w features_df")
 
@@ -2465,15 +2447,385 @@ def plot_feature_comparison_per_sample_for_all(
             lime_json_path=lime_json_path,
             comp_version=comp_version,
             output_dir=output_dir,
-            sample_name=track_stem,   # trafia do folderu [sample_name]
-            source_type=model_name,   # trafia do folderu [source_type]
+            sample_name=track_stem,
+            source_type=model_name,
         )
 
+def load_and_prepare_mix_data(json_file: Path) -> pd.DataFrame:
+    """
+    Ładuje dane z pliku JSON z wynikami dla miksu (pełny utwór, klucz 'mix').
+    Zwraca DataFrame z kolumnami: model, track, component_name='mix', {all_features}.
+
+    Struktura wejściowa (np. features-2.json):
+    {
+        model_name: {
+            track_key: {
+                "type": "full_track",
+                "segments": {
+                    "full_track": {
+                        "features": {
+                            "mix": { ...feature dict... },
+                            "segment_meta": { "component": "mixture", "model": ..., "track_stem": ... }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    """
+    print( f"🔍 Loading mix data from: {json_file} ...")
+    with open(json_file, 'r', encoding='utf-8') as f:
+        data = json.load(f)
+
+
+    print( f"📊 Processing mix data from JSON ...")
+    print( f"  - Found models: {list(data.keys())}" )
+
+    type_mapping = {
+        'ElevenLabs': 'GENERATED',
+        'REAL':       'REAL',
+        'SUNO':       'GENERATED',
+        'SUNO_PRO':   'GENERATED',
+        'UDIO':       'GENERATED',
+    }
+
+    rows = []
+    for model_name, tracks_dict in data.items():
+        for track_key, track_data in tracks_dict.items():
+            # print( f"  - Processing model: {model_name}, track: {track_key} ...")
+            # print( f"    - track_data keys: {list(track_data.keys())}" )
+            if not isinstance(track_data, dict):
+                continue
+
+            segments = track_data.get('segments', {})
+            # print( f"    - Found segments: {list(segments.keys())}" )
+            features = segments.get('features', {})
+            mix_feats = features.get('mix', {})
+            seg_meta  = segments.get('segment_meta', {})
+
+            # print( f"    - mix_feats keys: {list(mix_feats.keys())}" )
+            # print( f"    - seg_meta keys: {list(seg_meta.keys())}" )
+
+            row = {
+                'model':          model_name,
+                'track':          track_key,
+                'component_name': 'mix',
+                'track_stem':     seg_meta.get('track_stem', track_key),
+                'data_type':      type_mapping.get(model_name, model_name),
+            }
+            # print( f"    - Extracted mix features for {model_name} | {track_key}: {list(mix_feats.keys())}" )
+            row.update(flatten_feature(mix_feats))
+            rows.append(row)
+
+    df = pd.DataFrame(rows)
+    print( f"✅ Mix data processed into DataFrame with shape: {df.shape}" )
+    if df.empty:
+        print("⚠️  Warning: No mix data loaded!")
+    else:
+        print(f"✅ Mix data loaded: {len(df)} rows, models: {df['model'].unique().tolist()}")
+    return df
+
+def plot_comparison_through_components(
+    features_df: pd.DataFrame,
+    mix_json_path: Path,
+    lime_json_path: Path,
+    comp_version: str,
+    output_dir: Path,
+    model_order: Optional[List[str]] = None,
+    feature_groups: Optional[dict] = None,
+    multi_stat_groups: Optional[List[str]] = None,
+    sort_by_deviation: bool = True,
+    figsize_w: float = 16.0,
+    row_height: float = 0.40,
+    dpi: int = 180,
+) -> None:
+    """
+    Tworzy tabele porównawcze cechy × komponenty dla każdego modelu.
+    Kolumny tabeli: mix | vocals | drums | bass | other (ten sam model).
+    Wiersze: cechy fizyczne w podziale na grupy (FEATURE_GROUPS_DEF).
+
+    Porównanie:
+    - mix    vs średni REAL mix
+    - vocals vs średni REAL vocals
+    - drums  vs średni REAL drums
+    - bass   vs średni REAL bass
+    - other  vs średni REAL other
+
+    Uwaga:
+    _draw_comparison_table przyjmuje tylko jedno `real_vals`, więc do warstwy
+    wizualnej kolumny REAL przekazujemy REAL mix. Natomiast procenty dla każdej
+    kolumny są liczone już względem właściwego baseline'u komponentowego.
+    """
+    if model_order is None:
+        model_order = MODEL_ORDER
+    if feature_groups is None:
+        feature_groups = FEATURE_GROUPS_DEF
+    if multi_stat_groups is None:
+        multi_stat_groups = ['Frequency_spectrum']
+
+    setup_professional_style()
+
+    # ── Walidacja ścieżek ─────────────────────────────────────────────
+    if not mix_json_path or not Path(mix_json_path).exists():
+        print(f"⚠️  mix_json_path does not exist: {mix_json_path} – stoped.")
+        return
+    if not lime_json_path or not Path(lime_json_path).exists():
+        print(f"⚠️  lime_json_path does not exist: {lime_json_path} – stoped.")
+        return
+
+    # ── Załaduj dane miksu ────────────────────────────────────────────
+    mix_df = load_and_prepare_mix_data(mix_json_path)
+    if mix_df.empty:
+        print("⚠️  No mix data available – stoped.")
+        return
+
+    COMPONENT_COLS = ['mix', 'vocals', 'drums', 'bass', 'other']
+
+    _meta = {
+        'model', 'track', 'track_id', 'data_type', 'data_type_str',
+        'component_name', 'component_type', 'component_key',
+        'importance', 'abs_importance', 'track_stem',
+        'low_freq', 'high_freq', 'band_type',
+        'vocals0_influence', 'drums0_influence',
+        'bass0_influence', 'other0_influence',
+        'prediction_score', 'predicted_class',
+    }
+
+    def _feat_group(col: str) -> str:
+        for g, prefixes in feature_groups.items():
+            for p in prefixes:
+                if col.startswith(p):
+                    return g
+        return 'inne'
+
+    stat_order_list = ['mean', 'std', 'min', 'max']
+
+    # ── Wspólny zestaw cech ───────────────────────────────────────────
+    comp_feat_cols = [
+        c for c in features_df.columns
+        if c not in _meta and pd.api.types.is_numeric_dtype(features_df[c])
+    ]
+    mix_feat_cols = [
+        c for c in mix_df.columns
+        if c not in _meta and pd.api.types.is_numeric_dtype(mix_df[c])
+    ]
+    common_feats = [c for c in comp_feat_cols if c in mix_feat_cols]
+    print(f"  Common features between mix and components: {len(common_feats)}")
+
+    col_header_colors = {
+        'mix':    '#e0e0e0',
+        'vocals': '#ff9f40',
+        'drums':  '#59d0d0',
+        'bass':   '#a78bfa',
+        'other':  '#68d391',
+    }
+
+    root_out = output_dir / 'comparison_through_components'
+    root_out.mkdir(parents=True, exist_ok=True)
+
+    print(f"\n{'='*70}")
+    print("Generating comparison_through_components visualizations…")
+    print(f"{'='*70}\n")
+
+    generated_models = [m for m in model_order if m != 'REAL']
+
+    for model_name in generated_models:
+        if model_name not in features_df['model'].unique() and model_name not in mix_df['model'].unique():
+            print(f"  ⏭️  Skipping {model_name} – no data available.")
+            continue
+
+        model_dir = root_out / model_name
+        model_dir.mkdir(parents=True, exist_ok=True)
+        print(f"\n  Model: {model_name}")
+
+        # ── Średnie dla każdego komponentu ────────────────────────────
+        col_means = {}
+        real_means = {}
+
+        for col_label in COMPONENT_COLS:
+            if col_label == 'mix':
+                src = mix_df
+                c_filt = None
+            else:
+                src = features_df
+                c_filt = col_label + '0'   # vocals0, drums0, bass0, other0
+
+            avail = [c for c in common_feats if c in src.columns]
+
+            if c_filt is not None:
+                m_rows = src[
+                    (src['model'] == model_name) &
+                    (src['component_name'] == c_filt)
+                ]
+                r_rows = src[
+                    (src['model'] == 'REAL') &
+                    (src['component_name'] == c_filt)
+                ]
+            else:
+                m_rows = src[src['model'] == model_name]
+                r_rows = src[src['model'] == 'REAL']
+
+            col_means[col_label] = (
+                m_rows[avail].mean() if not m_rows.empty else pd.Series(dtype=float)
+            )
+            real_means[col_label] = (
+                r_rows[avail].mean() if not r_rows.empty else pd.Series(dtype=float)
+            )
+
+        # ── Osobne baseline REAL dla każdego komponentu ───────────────
+        sources = COMPONENT_COLS
+
+        valid_feats = set(common_feats)
+        for src in sources:
+            real_src = real_means.get(src, pd.Series(dtype=float))
+            valid_feats = valid_feats.intersection(real_src.dropna().index)
+
+        valid_feats = sorted(valid_feats)
+
+        if not valid_feats:
+            print(f"    ⚠️  No common important features available for {model_name}.")
+            continue
+
+        # means_v: shape (5 × n_feats), rows = sources
+        means_v = pd.DataFrame({
+            src: col_means.get(src, pd.Series(dtype=float)).reindex(valid_feats)
+            for src in sources
+        }).T
+
+        # real_v: shape (5 × n_feats), rows = sources
+        real_v = pd.DataFrame({
+            src: real_means.get(src, pd.Series(dtype=float)).reindex(valid_feats)
+            for src in sources
+        }).T
+
+        # pct_df: shape (n_feats × 5), rows = features, cols = sources
+        pct_data = {}
+        for src in sources:
+            model_vals = means_v.loc[src].values if src in means_v.index else np.full(len(valid_feats), np.nan)
+            real_vals_src = real_v.loc[src].values if src in real_v.index else np.full(len(valid_feats), np.nan)
+
+            with np.errstate(divide='ignore', invalid='ignore'):
+                pct = np.where(
+                    real_vals_src != 0,
+                    (model_vals - real_vals_src) / np.abs(real_vals_src) * 100,
+                    np.nan,
+                )
+
+            pct_data[src] = pd.Series(pct, index=valid_feats)
+
+        pct_df_full = pd.DataFrame(pct_data)
+
+        # do _draw_comparison_table przekazujemy referencyjnie REAL mix
+        # (ograniczenie obecnej sygnatury funkcji)
+        real_vals_for_display = real_v.loc['mix'].reindex(valid_feats)
+
+        # ── Pętle po grupach cech ─────────────────────────────────────
+        all_groups = list(feature_groups.keys()) + ['inne']
+
+        for grp in all_groups:
+            grp_feats = [c for c in valid_feats if _feat_group(c) == grp]
+            if not grp_feats:
+                continue
+
+            grp_dir = model_dir / grp
+            grp_dir.mkdir(parents=True, exist_ok=True)
+
+            if grp in multi_stat_groups:
+                for stat in stat_order_list:
+                    stat_feats = [c for c in grp_feats if c.endswith(f'_{stat}')]
+                    if not stat_feats:
+                        continue
+
+                    if sort_by_deviation:
+                        stat_feats = list(
+                            pct_df_full.loc[stat_feats].abs()
+                            .max(axis=1).sort_values(ascending=False).index
+                        )
+
+                    title = (
+                        f'{model_name} | {grp.replace("_", " ")} [{stat.upper()}] '
+                        f'– components vs corresponding REAL baseline'
+                    )
+
+                    fname = grp_dir / f'{model_name}_{grp}_{stat}.png'
+
+                    _draw_comparison_table(
+                        stat_feats,
+                        real_vals_for_display.reindex(stat_feats),
+                        means_v[stat_feats],
+                        pct_df_full.loc[stat_feats],
+                        sources,
+                        title,
+                        fname,
+                        figsize_w=figsize_w,
+                        row_height=row_height,
+                        dpi=dpi,
+                        col_header_colors=col_header_colors,
+                    )
+            else:
+                if sort_by_deviation:
+                    grp_feats = list(
+                        pct_df_full.loc[grp_feats].abs()
+                        .max(axis=1).sort_values(ascending=False).index
+                    )
+
+                title = (
+                    f'{model_name} | {grp.replace("_", " ")} '
+                    f'– components vs corresponding REAL baseline'
+                )
+
+                fname = grp_dir / f'{model_name}_{grp}.png'
+
+                _draw_comparison_table(
+                    grp_feats,
+                    real_vals_for_display.reindex(grp_feats),
+                    means_v[grp_feats],
+                    pct_df_full.loc[grp_feats],
+                    sources,
+                    title,
+                    fname,
+                    figsize_w=figsize_w,
+                    row_height=row_height,
+                    dpi=dpi,
+                    col_header_colors=col_header_colors,
+                    strip_stat_suffix=False,
+                )
+
+        # ── All features ──────────────────────────────────────────────
+        all_sorted = (
+            list(
+                pct_df_full.loc[valid_feats].abs()
+                .max(axis=1).sort_values(ascending=False).index
+            )
+            if sort_by_deviation else valid_feats
+        )
+
+        fname_all = model_dir / f'{model_name}_all_features.png'
+
+        _draw_comparison_table(
+            all_sorted,
+            real_vals_for_display.reindex(all_sorted),
+            means_v[all_sorted],
+            pct_df_full.loc[all_sorted],
+            sources,
+            f'{model_name} | ALL FEATURES – components vs corresponding REAL baseline',
+            fname_all,
+            figsize_w=figsize_w,
+            row_height=row_height,
+            dpi=dpi,
+            col_header_colors=col_header_colors,
+            strip_stat_suffix=False,
+        )
+
+        print(f"  ✅ {model_name} done → {model_dir}")
+
+    print(f'\n✅ comparison_through_components saved to: {root_out}\n')
 def main():
     args = parse_args()
     config = load_yaml(Path(args.config))
 
     data_cfg = config.get("data", {})
+    mix_features_path = Path(data_cfg.get("mix_features_path", ""))
     explanations_cfg = config.get("explanations_data", {})
     output_cfg = config.get("output", {})
     lime_comp_features_cfg = config.get("lime_comp_features", {})
@@ -2513,6 +2865,20 @@ def main():
     #     base_output_folder=output_root,
     # )
 
+    run_through = lime_comp_features_cfg.get("run_through_components", False)
+    print(f"\n{'='*70}\nRunning comparison through components: {run_through}\n{'='*70}\n")
+
+    print(f"Mix features path: {mix_features_path}")
+    print(f"features_df shape: {features_df.shape}")
+    if run_through:
+        plot_comparison_through_components(
+            features_df=features_df,
+            mix_json_path=mix_features_path,
+            lime_json_path=Path(explanations_path),
+            comp_version=comp_version,
+            output_dir=output_root,
+        )
+
     if explanations_path:
         explanations_path = Path(explanations_path) / "explanations.json"
         # plot_audiolime_predictions_influence_features(
@@ -2539,13 +2905,13 @@ def main():
         #     output_dir=output_root,
         # )
 
-        plot_feature_comparison_per_sample_for_all(
-            features_df=features_df,
-            lime_json_path=Path(explanations_path),
-            comp_version=comp_version,
-            output_dir=output_root,
-            # models=None  # albo np. ['ElevenLabs', 'SUNO'] jeśli chcesz ograniczyć
-        )
+        # plot_feature_comparison_per_sample_for_all(
+        #     features_df=features_df,
+        #     lime_json_path=Path(explanations_path),
+        #     comp_version=comp_version,
+        #     output_dir=output_root,
+        #     # models=None
+        # )
 
 if __name__ == "__main__":
     main()

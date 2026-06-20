@@ -731,3 +731,378 @@ def visualize_per_sample_explanations(
             print(f"✅ Saved BAR+RADAR: {model_folder}/{safename}/")
     
     print(f"✅ Offline visualizations for {sample_count} samples in: {features_base}")
+
+def visualize_predictions_and_influences_grid(
+    explanations,
+    output_dir="explanations_visualizations",
+    max_samples_per_folder=200
+):
+    """
+    Tworzy dla każdego folderu (modelu/grupy danych) osobną figurę:
+    2 rzędy × N kolumn (N = liczba komponentów):
+      - górny rząd: linia predykcji P(fake) w funkcji indeksu próbki
+      - dolny rząd: linia wpływu danego komponentu w funkcji indeksu próbki
+
+    Po prawej stronie wykresu: legenda z mapowaniem indeks → nazwa utworu.
+    """
+    base_out = Path(output_dir) / "pred_vs_influence_grid"
+    base_out.mkdir(parents=True, exist_ok=True)
+
+    COMPONENT_ORDER = ['vocals0', 'piano0', 'drums0', 'bass0', 'other0']
+
+    print(f"🔍 Generating prediction vs influence grids in: {base_out}")
+
+    for folder_name, samples in explanations.items():
+        folder_lower = folder_name.lower()
+        model_label  = _normalize_model_name(folder_lower)
+        if model_label is None:
+            model_label = folder_name
+
+        sample_items = [
+            (sid, sinfo)
+            for sid, sinfo in samples.items()
+            if sinfo.get("type") == "full_track"
+        ][:max_samples_per_folder]
+
+        if not sample_items:
+            print(f"⏭️  No full_track samples for: {folder_name}")
+            continue
+
+        comp_pred = {c: [] for c in COMPONENT_ORDER}
+        comp_infl = {c: [] for c in COMPONENT_ORDER}
+        present_components = set()
+        track_names = []
+
+        for sample_id, sample_info in sample_items:
+            explanations_data = sample_info.get("explanations", {})
+            comp_inf          = explanations_data.get("component_influences", {})
+            model_pred        = explanations_data.get("model_prediction", None)
+            if model_pred is None:
+                model_pred = np.nan
+
+            track_id = explanations_data.get("track_id") or sample_id
+            track_names.append(str(track_id))
+
+            for comp in COMPONENT_ORDER:
+                infl = comp_inf.get(comp, np.nan)
+                comp_pred[comp].append(model_pred)
+                comp_infl[comp].append(infl if infl is not None else np.nan)
+                if infl is not None and not np.isnan(float(infl)):
+                    present_components.add(comp)
+
+        if not present_components:
+            print(f"⏭️  No component influences for: {folder_name}")
+            continue
+
+        components_to_plot = [c for c in COMPONENT_ORDER if c in present_components]
+        n_comp = len(components_to_plot)
+        x_vals = np.arange(len(sample_items))
+
+        MAX_LABEL_LEN = 40
+        legend_lines = ["File mapping:"]
+        for i, name in enumerate(track_names):
+            short = name if len(name) <= MAX_LABEL_LEN else name[:MAX_LABEL_LEN - 1] + "…"
+            legend_lines.append(f"  {i:>3}: {short}")
+        legend_text = "\n".join(legend_lines)
+
+        fig, axes = plt.subplots(
+            2, n_comp,
+            figsize=(4.5 * n_comp + 3.5, 7.0),
+            sharex=True,
+        )
+        if n_comp == 1:
+            axes = np.array(axes).reshape(2, 1)
+
+        for j, comp in enumerate(components_to_plot):
+            preds = np.array(comp_pred[comp], dtype=float)
+            infls = np.array(comp_infl[comp], dtype=float)
+
+            ax_top = axes[0, j]
+            ax_top.plot(
+                x_vals, preds,
+                marker='o', linewidth=2.5, markersize=5,
+                color='darkred', alpha=0.9, label='P(fake)',
+            )
+            ax_top.axhline(0.5, color='black', ls='--', lw=1.5, alpha=0.8)
+            ax_top.set_ylim(-0.05, 1.05)
+            ax_top.set_ylabel("Prediction\nP(fake)")
+            ax_top.set_title(comp, fontsize=11, fontweight='bold')
+            ax_top.grid(alpha=0.3, ls='--')
+            ax_top.legend(loc='upper right', fontsize=8)
+
+            ax_bot = axes[1, j]
+            ax_bot.plot(
+                x_vals, infls,
+                marker='o', linewidth=2.5, markersize=5,
+                color='purple', alpha=0.85, label='Influence',
+            )
+            ax_bot.axhline(0.0, color='gray', ls='--', lw=1.2, alpha=0.8)
+            ax_bot.set_ylabel("Component\ninfluence")
+            ax_bot.set_xlabel("Sample index")
+            ax_bot.grid(alpha=0.3, ls='--')
+            ax_bot.legend(loc='upper right', fontsize=8)
+
+        plt.tight_layout(rect=(0.02, 0.02, 0.82, 0.95))
+
+        fig.text(
+            0.83, 0.97,
+            legend_text,
+            fontsize=7.5,
+            verticalalignment='top',
+            horizontalalignment='left',
+            family='monospace',
+            bbox=dict(
+                boxstyle='round,pad=0.4',
+                facecolor='white',
+                alpha=0.92,
+                edgecolor='gray',
+                linewidth=0.8,
+            ),
+        )
+
+        fig.suptitle(
+            f"{model_label}  –  predictions vs component influences",
+            fontsize=14, fontweight='bold',
+            x=0.42,
+            y=0.99,
+        )
+
+        safe_name = re.sub(r'[^\w\-]', '_', folder_name)
+        outfile   = base_out / f"{safe_name}_predictions_vs_influences_grid.png"
+        plt.savefig(outfile, dpi=300, bbox_inches='tight')
+        plt.close(fig)
+        print(f"✅  Saved: {outfile}")
+
+    print(f"\n✅  All pred+influence grids saved in: {base_out}")
+
+def visualize_spearman_correlation(explanations, output_dir="explanations_visualizations"):
+    """
+    Wizualizacja korelacji Spearmana: wpływ komponentu vs predykcja modelu.
+    Odpowiednik visualize_explanations() – wersja zbiorcza (real vs generated).
+
+    Zapisuje: {output_dir}/spearman_correlation_influence_probability.png
+    """
+    from scipy.stats import spearmanr
+
+    Path(output_dir).mkdir(parents=True, exist_ok=True)
+
+    results = []
+
+    for folder_name, samples in explanations.items():
+        data_type = "real" if "real" in folder_name.lower() else "generated"
+
+        for sample_id, sample_info in samples.items():
+            if sample_info.get("type") == "full_track":
+                explanations_data = sample_info.get("explanations", {})
+                comp_inf    = explanations_data.get("component_influences")
+                model_pred  = explanations_data.get("model_prediction")
+                if not comp_inf:
+                    continue
+                for component, influence in comp_inf.items():
+                    results.append({
+                        'component': component,
+                        'influence': influence,
+                        'data_type': data_type,
+                        'folder':    folder_name,
+                        'probability': model_pred,
+                    })
+            elif sample_info.get("type") == "segment":
+                for seg_id, seg_data in sample_info.get("segments", {}).items():
+                    explanations_data = seg_data.get("explanations", {})
+                    comp_inf   = explanations_data.get("component_influences")
+                    model_pred = explanations_data.get("model_prediction")
+                    if not comp_inf:
+                        continue
+                    for component, influence in comp_inf.items():
+                        results.append({
+                            'component': component,
+                            'influence': influence,
+                            'data_type': data_type,
+                            'folder':    folder_name,
+                            'probability': model_pred,
+                        })
+
+    df = pd.DataFrame(results)
+    if df.empty:
+        print("No data for Spearman correlation (global)")
+        return
+
+    base_component_order = ['vocals0', 'piano0', 'drums0', 'bass0', 'other0']
+    components_present   = df['component'].unique().tolist()
+    component_order = [c for c in base_component_order if c in components_present] + \
+                      [c for c in components_present if c not in base_component_order]
+
+    # --- oblicz korelacje Spearmana ---
+    rows = []
+    for (comp, dtype), grp in df.groupby(['component', 'data_type']):
+        x = grp['influence'].dropna()
+        y = grp['probability'].dropna()
+        idx = x.index.intersection(y.index)
+        if len(idx) < 3:
+            rho = np.nan
+        else:
+            rho, _ = spearmanr(x.loc[idx], y.loc[idx])
+        rows.append({'component': comp, 'data_type': dtype, 'rho': rho})
+
+    corr_df = pd.DataFrame(rows)
+    corr = corr_df.pivot(index='component', columns='data_type', values='rho')
+
+    for col in ['real', 'generated']:
+        if col not in corr.columns:
+            corr[col] = np.nan
+    corr = corr.reindex(component_order)
+
+    # --- wykres ---
+    fig, ax = plt.subplots(figsize=(10, 6))
+    corr.plot(
+        kind='bar', ax=ax,
+        ylim=(-1.15, 1.15),
+        color={'real': 'blue', 'generated': 'red'},
+    )
+
+    for bar in ax.patches:
+        height = bar.get_height()
+        if np.isnan(height) or height == 0:
+            continue
+        va     = 'bottom' if height >= 0 else 'top'
+        offset = 0.02  if height >= 0 else -0.02
+        ax.text(
+            bar.get_x() + bar.get_width() / 2,
+            height + offset,
+            f'{height:.2f}',
+            ha='center', va=va,
+            fontsize=7.5, fontweight='bold', color='black',
+        )
+
+    ax.axhline(0, color='black', linewidth=1)
+    ax.set_title("Spearman ρ: component influence vs fake probability")
+    ax.set_ylabel("Correlation ρ")
+    ax.set_xlabel("Audio component")
+    ax.set_xticklabels(ax.get_xticklabels(), rotation=0)
+    ax.legend(title='Data type')
+    ax.grid(axis='y', linestyle='--', alpha=0.7)
+    plt.tight_layout()
+    plt.savefig(f"{output_dir}/spearman_correlation_influence_probability.png", dpi=300)
+    plt.close()
+    print(f"✅ Saved: {output_dir}/spearman_correlation_influence_probability.png")
+
+
+def visualize_spearman_correlation_per_model(explanations, output_dir="explanations_visualizations"):
+    """
+    Wizualizacja korelacji Spearmana: wpływ komponentu vs predykcja – per model.
+    Odpowiednik visualize_explanations_by_model() – tylko wykres korelacji.
+
+    Zapisuje: {output_dir}/spearman_correlation_per_model.png
+    """
+    from scipy.stats import spearmanr
+
+    Path(output_dir).mkdir(parents=True, exist_ok=True)
+
+    results = []
+
+    for folder_name, samples in explanations.items():
+        folder_lower = folder_name.lower()
+        model_name   = _normalize_model_name(folder_lower)
+        data_type    = _infer_data_type(folder_lower)
+        if not model_name:
+            continue
+
+        for sample_id, sample_info in samples.items():
+            if sample_info.get("type") == "full_track":
+                explanations_data = sample_info.get("explanations", {})
+                comp_inf   = explanations_data.get("component_influences")
+                model_pred = explanations_data.get("model_prediction")
+                if not comp_inf:
+                    continue
+                for component, influence in comp_inf.items():
+                    results.append({
+                        'model':     model_name,
+                        'component': component,
+                        'influence': influence,
+                        'data_type': data_type,
+                        'probability': model_pred,
+                    })
+            elif sample_info.get("type") == "segment":
+                for seg_id, seg_data in sample_info.get("segments", {}).items():
+                    explanations_data = seg_data.get("explanations", {})
+                    comp_inf   = explanations_data.get("component_influences")
+                    model_pred = explanations_data.get("model_prediction")
+                    if not comp_inf:
+                        continue
+                    for component, influence in comp_inf.items():
+                        results.append({
+                            'model':     model_name,
+                            'component': component,
+                            'influence': influence,
+                            'data_type': data_type,
+                            'probability': model_pred,
+                        })
+
+    df = pd.DataFrame(results)
+    if df.empty:
+        print("No data for Spearman correlation (per model)")
+        return
+
+    component_order = ['vocals0', 'piano0', 'drums0', 'bass0', 'other0']
+    model_order     = ['ElevenLabs', 'Real', 'Suno', 'SunoPro', 'Udio']
+
+    # --- oblicz korelacje Spearmana per model × komponent ---
+    rows = []
+    for (model, comp), grp in df.groupby(['model', 'component']):
+        x = grp['influence'].dropna()
+        y = grp['probability'].dropna()
+        idx = x.index.intersection(y.index)
+        if len(idx) < 3:
+            rho = np.nan
+        else:
+            rho, _ = spearmanr(x.loc[idx], y.loc[idx])
+        rows.append({'model': model, 'component': comp, 'rho': rho})
+
+    corr_df = pd.DataFrame(rows)
+    corr_df = corr_df[
+        corr_df['component'].isin([c for c in component_order if c in df['component'].unique()])
+    ]
+    corr_df['model'] = pd.Categorical(
+        corr_df['model'],
+        categories=[m for m in model_order if m in df['model'].unique()],
+        ordered=True,
+    )
+
+    # --- wykres ---
+    fig, ax = plt.subplots(figsize=(16, 8))
+    sns.barplot(
+        data=corr_df,
+        x='model',
+        y='rho',
+        hue='component',
+        hue_order=[c for c in component_order if c in df['component'].unique()],
+        order=[m for m in model_order if m in df['model'].unique()],
+        palette='viridis',
+        ax=ax,
+    )
+
+    for bar in ax.patches:
+        height = bar.get_height()
+        if np.isnan(height) or height == 0:
+            continue
+        va     = 'bottom' if height >= 0 else 'top'
+        offset = 0.02  if height >= 0 else -0.02
+        ax.text(
+            bar.get_x() + bar.get_width() / 2,
+            height + offset,
+            f'{height:.2f}',
+            ha='center', va=va,
+            fontsize=7.5, fontweight='bold', color='black',
+        )
+
+    ax.axhline(0, color='black', linewidth=1)
+    ax.set_ylim(-1.15, 1.15)
+    ax.set_title("Spearman ρ: component influence vs fake probability per model")
+    ax.set_ylabel("Correlation ρ")
+    ax.set_xlabel("Model")
+    ax.legend(title='Component', bbox_to_anchor=(1.05, 1), loc='upper left')
+    ax.grid(axis='y', alpha=0.3)
+    plt.tight_layout()
+    plt.savefig(f"{output_dir}/spearman_correlation_per_model.png", dpi=300)
+    plt.close()
+    print(f"✅ Saved: {output_dir}/spearman_correlation_per_model.png")

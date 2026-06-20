@@ -67,6 +67,31 @@ def extract_run_label(file_path: str) -> str:
     path = Path(file_path)
     name = str(path).lower()
 
+    if "default" in name:
+        if "att_0.0" in name:
+            return "Default (att 0.0)"
+        if "att_0.1" in name:
+            return "Default (att 0.1)"
+        if "att_0.25" in name:
+            return "Default (att 0.25)"
+        if "att_0.5" in name:
+            return "Default (att 0.5)"
+        if "att_0.75" in name:
+            return "Default (att 0.75)"
+    elif "high_resolution" in name:
+        if "att_0.0" in name:
+            return "High Res (att 0.0)"
+        if "att_0.1" in name:
+            return "High Res (att 0.1)"
+        if "att_0.25" in name:
+            return "High Res (att 0.25)"
+        if "att_0.5" in name:
+            return "High Res (att 0.5)"
+        if "att_0.75" in name:
+            return "High Res (att 0.75)"
+    else:
+        return path.parent.name if path.parent.name != "." else path.stem[:20]
+
     if "minus14" not in name and "minus23" not in name:
         return "Original"
     elif "base" in name and "minus14" in name:
