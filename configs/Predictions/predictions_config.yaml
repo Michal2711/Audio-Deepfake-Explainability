@@ -4,10 +4,13 @@
 dataset:
   dataset_path: "Data/FakeRealMusicOriginalNormalized/minus23/reverb_room"
   sample_rate: 44100
+  duration: 120.0
   
 # Model configuration
 model:
-  local: false  # true = local model, false = remote API
+  local: true  # true = local model, false = remote API
+  detector_type: "artifactnet"  # Options: "sonics" or "artifactnet"
+  # detector_type: "sonics"  # Options: "sonics" or "artifactnet"
 
   # Local model
   local_model: "awsaf49/sonics-spectttra-alpha-120s"
@@ -17,6 +20,7 @@ model:
   remote_space: "awsaf49/sonics-fake-song-detection"
   remote_model_type: "SpecTTTra-α"
   model_time: 120
+  model_path: "saved_models/artifactnet/artifactnet_v94_full.onnx"
 
   retry:
     max_retries: 10
@@ -26,4 +30,4 @@ model:
 # Output configuration
 output:
   result_path: "results/Predictions/FakeRealMusicOriginalNormalized/minus23/reverb_room/"
-  experiment_name: "Sonics_predictions_SpecTTTra-α-120s"
+  experiment_name: "ArtifactNet_predictions_v94"

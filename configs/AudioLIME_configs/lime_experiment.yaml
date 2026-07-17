@@ -48,7 +48,7 @@ lime:
 # Output configuration
 output:
   result_path: "results/AudioLIME/FakeRealMusicOriginal"
-  experiment_name: "New_Fixed_AudioLIME_500_samples_full_track"
+  experiment_name: "NEW_STRUCTURE_SONICS_LIME_EXPLANATIONS"
   
 # Visualization configuration
 visualization:
