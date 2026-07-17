@@ -1,4 +1,4 @@
-# src/lime_explainer.py
+# src/sonic_predictions.py
 from __future__ import annotations
 
 from pathlib import Path
@@ -14,7 +14,7 @@ import soundfile as sf
 import librosa
 import re
 
-from sonics_api import predict_batch_from_files
+# from sonics_api import predict_batch_from_files
 
 def append_update_explanations(new_explanations: dict, explanations_path: Path):
     """
@@ -111,12 +111,13 @@ def to_native_dict(d):
         else:
             native[k] = v
     return native
-def run_sonics_predictions(
+def run_predictions(
         predictor,
         dataset_path='../../Data/FakeRealMusic',
         explanations_path='predictions.json',
         sample_rate=44100,
         threshold=0.5,
+        duration: float | None = 120.0
 ):
     results = {}
 
@@ -125,36 +126,37 @@ def run_sonics_predictions(
     for folder in dataset_path.iterdir():
         if not folder.is_dir():
             continue
-        class_name = folder.name
         all_audio = list(folder.glob("*.mp3")) + list(folder.glob("*.wav"))
         if not all_audio:
             continue
 
-        print(f"🔊 Processing: {class_name}: {len(all_audio)} files")
-        probs = predict_batch_from_files(
-            predictor,
-            all_audio,
-            verbose=True,
-            sr=sample_rate
-        )
+        print(f"🔊 Processing: {folder.name}: {len(all_audio)} files")
+        # probs = predict_batch_from_files(
+        #     predictor,
+        #     all_audio,
+        #     verbose=True,
+        #     sr=sample_rate,
+        #     duration=duration
+        # )
 
         folder_results = {}
-        for audio_file, model_prob in zip(all_audio, probs):
+        for i, audio_file in enumerate(all_audio):
+            print(f"   Predicting {i + 1}/{len(all_audio)}: {audio_file.name}")
+            prob, stats = predictor.predict_detailed_from_file(audio_file, duration=duration)
+            safe_name = re.sub(r'[^a-zA-Z0-9_\-]', '_', Path(audio_file).stem)
 
-            orig_filename = Path(audio_file).stem
-            safe_name = re.sub(r'[^a-zA-Z0-9_\-]', '_', orig_filename)
-
-            pred_class = "Fake" if model_prob > threshold else "Real"
-            # key = audio_file.stem  # file name without extension
             folder_results[safe_name] = {
                 "file_path": str(audio_file),
                 "model": folder.name,
                 "track_stem": safe_name,
-                "prediction": float(model_prob),
-                "predicted_class": pred_class,
-                "track_source": "Real" if folder.name.lower() == "real" else "Fake"
+                "prediction": None if prob is None else float(prob),
+                "predicted_class": None if prob is None else ("Fake" if prob > threshold else "Real"),
+                "track_source": "Real" if folder.name.lower() == "real" else "Fake",
+                "nan_rate": float(stats.get("nan_rate", 0.0)),
+                "n_valid": stats.get("n_valid"),
+                "n_total": stats.get("n_total"),
             }
-        results[class_name] = folder_results
+        results[folder.name] = folder_results
 
     output_path = Path(explanations_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)

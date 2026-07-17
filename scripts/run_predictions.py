@@ -1,4 +1,4 @@
-# scripts/run_LIME_experiment.py
+# scripts/run_predictions.py
 from __future__ import annotations
 
 import os
@@ -28,10 +28,11 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from sonic_predictions import (
-    run_sonics_predictions
+    run_predictions
 )
 
 from sonics_api import LocalSonnics, RemoteSonnics
+from artifactnet_api import LocalArtifactNet
 
 def load_yaml(path: Path):
     with open(path, "r", encoding="utf-8") as f:
@@ -44,7 +45,6 @@ def save_experiment_config(config: dict, output_dir: Path, experiment_name: str)
     :param config: Configuration dictionary
     :param output_dir: Output directory
     :param experiment_name: Experiment name
-    :param num_samples: Number of LIME samples used
     """
     config_dir = output_dir / experiment_name / "configs"
     config_dir.mkdir(parents=True, exist_ok=True)
@@ -69,7 +69,7 @@ def save_experiment_config(config: dict, output_dir: Path, experiment_name: str)
 
 def main():
     ap = argparse.ArgumentParser(description="Run SONICS predictions for fake song detection")
-    ap.add_argument("--config", default=str(ROOT / "configs/AudioLIME_configs" / "lime_experiment.yaml"))
+    ap.add_argument("--config", default=str(ROOT / "configs/Predictions" / "predictions_config.yaml"))
     args = ap.parse_args()
 
     config = load_yaml(Path(args.config))
@@ -80,7 +80,7 @@ def main():
     
     dataset_path = dataset_cfg.get('dataset_path')
     result_path = Path(output_cfg.get('result_path'))
-    experiment_name = output_cfg.get('experiment_name', 'lime_exp')
+    experiment_name = output_cfg.get('experiment_name', 'predictions_experiment')
     explanations_path = result_path / experiment_name / "full_track" / "predictions.json"
     full_track_output_dir = result_path / experiment_name / "full_track"
 
@@ -91,7 +91,7 @@ def main():
     )
     
     print("\n" + "=" * 70)
-    print("🔍 LIME Explainability Experiment")
+    print("🔍 Predictions Experiment")
     print("=" * 70)
     print(f"📁 Dataset: {dataset_path}")
     print(f"📊 Output: {result_path / experiment_name}")
@@ -102,45 +102,50 @@ def main():
     
     if is_local:
         print("🔧 Setting up LOCAL model...")
-        import torch
-        
-        model_name = model_cfg.get('local_model', 'awsaf49/sonics-spectttra-alpha-120s')
-        device = model_cfg.get('device', 'cuda')
-        
-        if device == 'cuda' and not torch.cuda.is_available():
-            print("⚠️  CUDA not available, using CPU")
-            device = 'cpu'
-        
-        predictor = LocalSonnics.from_pretrained(
-            name=model_name,
-            device=device
-        )
-        
-        print(f"✅ Local model ready on {device}\n")
+        detector_type = model_cfg.get('detector_type', 'sonics')
+
+        if detector_type == 'artifactnet':
+            predictor = LocalArtifactNet.from_pretrained(
+                model_path=model_cfg.get('model_path')
+            )
+        else:
+            import torch
+            model_name = model_cfg.get('local_model', 'awsaf49/sonics-spectttra-alpha-120s')
+            device = model_cfg.get('device', 'cuda')
+            if device == 'cuda' and not torch.cuda.is_available():
+                print("⚠️  CUDA not available, using CPU")
+                device = 'cpu'
+            predictor = LocalSonnics.from_pretrained(name=model_name, device=device)
+
+        print(f"✅ Local model ready\n")
         
     else:
         print("🔧 Setting up REMOTE API...")
         
         retry_cfg = model_cfg.get('retry', {})
+        detector_type = model_cfg.get('detector_type', 'sonics')
         
-        predictor = RemoteSonnics(
-            space=model_cfg.get('remote_space', 'awsaf49/sonics-fake-song-detection'),
-            model_time=model_cfg.get('model_time', 120),
-            model_type=model_cfg.get('remote_model_type', 'SpecTTTra-α'),
-            max_retries=retry_cfg.get('max_retries', 10),
-            initial_delay=retry_cfg.get('initial_delay', 3.0),
-            max_delay=retry_cfg.get('max_delay', 120.0)
-        )
-        
+        if detector_type == 'sonics':
+            predictor = RemoteSonnics(
+                space=model_cfg.get('remote_space', 'awsaf49/sonics-fake-song-detection'),
+                model_time=model_cfg.get('model_time', 120),
+                model_type=model_cfg.get('remote_model_type', 'SpecTTTra-α'),
+                max_retries=retry_cfg.get('max_retries', 10),
+                initial_delay=retry_cfg.get('initial_delay', 3.0),
+                max_delay=retry_cfg.get('max_delay', 120.0)
+            )
+        else:
+            print("❌ Unsupported remote detector type. Only 'sonics' is supported for remote API.")
         print("✅ Remote API ready\n")
     
     try:
-        run_sonics_predictions(
+        run_predictions(
             predictor=predictor,
             dataset_path=dataset_path,
             explanations_path=str(explanations_path),
             sample_rate = dataset_cfg.get('sample_rate', 44100),
-            threshold=0.5
+            threshold=0.5,
+            duration = dataset_cfg.get('duration', 120.0)
         )
     except KeyboardInterrupt:
         print("\n\n⚠️  Experiment interrupted (Ctrl+C)")

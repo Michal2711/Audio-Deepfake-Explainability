@@ -22,7 +22,7 @@ from lime_visualizations import (
     visualize_per_sample_explanations
 )
 
-from sonics_api import predict_batch_from_files
+# from sonics_api import predict_batch_from_files
 
 def append_update_explanations(new_explanations: dict, explanations_path: Path):
     """
@@ -549,12 +549,11 @@ def run_lime_experiment_safe(
 
         if not save_separated_audio_only and not save_reversed_separated_audio_only:
         
-            original_probs = predict_batch_from_files(
-                predictor, 
+            original_probs = predictor.predict_batch_from_files(
                 all_audio, 
-                verbose=True,
                 sr=44100,  # For local
-                duration=model_time  # For local
+                duration=model_time,  # For local
+                verbose=True,
             )
             
             predictions = [prob > 0.5 for prob in original_probs]
