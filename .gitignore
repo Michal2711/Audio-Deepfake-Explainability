@@ -45,3 +45,9 @@ __pycache__/
 
 # Env freeze
 sonics_req.txt
+
+*.json
+
+*.onnx
+*.onnx.data
+*.ipynb
