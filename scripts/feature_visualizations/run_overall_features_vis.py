@@ -501,6 +501,584 @@ def plot_predictions_and_features_by_model_line_all(df_features: pd.DataFrame, o
                 
                 print(f"Saved: {model}/{safe_col}_with_predictions.png")
 
+import re
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+
+def plot_predictions_and_features_grid_fixed_10(
+    df_features: pd.DataFrame,
+    output_dir: Path,
+    model_order: list[str] | None = None,
+    n_points: int = 10,
+    dpi: int = 300,
+):
+    """
+    Jeden plik JPG na jedną cechę/statystykę.
+    Układ:
+    - 2 wiersze x 5 kolumn
+    - kolumny: REAL, ElevenLabs, SUNO, SUNO PRO, UDIO
+    - górny wiersz: prediction_score
+    - dolny wiersz: wartość cechy
+    - wspólna oś Y w obrębie każdego wiersza
+    - oś X lokalna dla każdego modelu: 0..n_points-1
+    - pod każdą kolumną mapowanie indeksów do tracków
+    """
+
+    try:
+        setup_professional_style()
+    except NameError:
+        pass
+
+    sns.set_theme(style="whitegrid")
+
+    outputdir = output_dir / "predictions_and_features_grid"
+    outputdir.mkdir(parents=True, exist_ok=True)
+
+    df = df_features.copy()
+
+    # Ujednolicenie nazw kolumn
+    if "track_stem" not in df.columns and "trackstem" in df.columns:
+        df["track_stem"] = df["trackstem"]
+
+    required_cols = {"model", "track_stem", "prediction_score"}
+    missing = required_cols - set(df.columns)
+    if missing:
+        raise ValueError(f"Brakuje wymaganych kolumn: {sorted(missing)}")
+
+    if model_order is None:
+        model_order = ["REAL", "ElevenLabs", "SUNO", "SUNO_PRO", "UDIO"]
+
+    available_models = set(df["model"].dropna().unique())
+    models = [m for m in model_order if m in available_models]
+
+    if not models:
+        raise ValueError("Brak oczekiwanych modeli po normalizacji nazw.")
+
+    feature_groups = build_feature_groups(df)
+
+    def prepare_model_subset(df_model: pd.DataFrame, value_col: str, n_points: int):
+        model_files = sorted(df_model["track_stem"].dropna().unique(), key=try_num)[:n_points]
+        file_idx_map = {f: i for i, f in enumerate(model_files)}
+
+        df_model = df_model[df_model["track_stem"].isin(model_files)].copy()
+        df_model["file_index"] = df_model["track_stem"].map(file_idx_map)
+
+        d_pred = (
+            df_model[["file_index", "prediction_score"]]
+            .dropna()
+            .sort_values("file_index")
+            .drop_duplicates(subset=["file_index"], keep="first")
+            .set_index("file_index")
+            .reindex(range(n_points))
+            .reset_index()
+            .rename(columns={"index": "file_index"})
+        )
+
+        d_col = (
+            df_model[["file_index", value_col]]
+            .dropna()
+            .sort_values("file_index")
+            .drop_duplicates(subset=["file_index"], keep="first")
+            .set_index("file_index")
+            .reindex(range(n_points))
+            .reset_index()
+            .rename(columns={"index": "file_index"})
+        )
+
+        return model_files, d_pred, d_col
+
+    for feature_base, column_line in sorted(feature_groups.items()):
+        feature_dir = outputdir / feature_base
+        feature_dir.mkdir(parents=True, exist_ok=True)
+
+        stat_order = ["min", "mean", "std", "max"]
+        columns_sorted = sorted(
+            column_line,
+            key=lambda x: next((i for i, stat in enumerate(stat_order) if stat == x[1]), 999)
+        )
+
+        for col, stat in columns_sorted:
+            if col not in df.columns:
+                continue
+
+            any_non_empty = False
+            prepared = {}
+
+            for model in models:
+                df_model = df[df["model"] == model].copy()
+                if df_model.empty:
+                    continue
+
+                model_files, d_pred, d_col = prepare_model_subset(df_model, col, n_points)
+                prepared[model] = {
+                    "files": model_files,
+                    "pred": d_pred,
+                    "feat": d_col,
+                }
+
+                if not d_col[col].dropna().empty:
+                    any_non_empty = True
+
+            if not any_non_empty:
+                continue
+
+            ncols = len(models)
+            x = np.arange(n_points)
+
+            fig, axes = plt.subplots(
+                2,
+                ncols,
+                figsize=(4.8 * ncols, 8.8),
+                sharex=False,
+                sharey="row",
+                squeeze=False,
+                gridspec_kw={"height_ratios": [1, 1.25]},
+            )
+
+            fig.subplots_adjust(
+                left=0.06,
+                right=0.99,
+                top=0.90,
+                bottom=0.26,
+                wspace=0.18,
+                hspace=0.22,
+            )
+
+            # wspólne zakresy Y dla całych wierszy
+            pred_min, pred_max = 0.0, 1.0
+
+            feat_vals = []
+            for model in models:
+                if model in prepared:
+                    vals = prepared[model]["feat"][col].dropna().values
+                    if len(vals) > 0:
+                        feat_vals.extend(vals.tolist())
+
+            if feat_vals:
+                feat_min = min(feat_vals)
+                feat_max = max(feat_vals)
+                if feat_min == feat_max:
+                    margin = 1.0 if feat_min == 0 else abs(feat_min) * 0.1
+                else:
+                    margin = (feat_max - feat_min) * 0.08
+                feat_ylim = (feat_min - margin, feat_max + margin)
+            else:
+                feat_ylim = (0, 1)
+
+            for j, model in enumerate(models):
+                ax_top = axes[0, j]
+                ax_bottom = axes[1, j]
+
+                if model not in prepared:
+                    ax_top.set_visible(False)
+                    ax_bottom.set_visible(False)
+                    continue
+
+                d_pred = prepared[model]["pred"]
+                d_col = prepared[model]["feat"]
+                model_files = prepared[model]["files"]
+
+                # TOP
+                ax_top.plot(
+                    x,
+                    d_pred["prediction_score"],
+                    "o-",
+                    linewidth=2.4,
+                    markersize=5.5,
+                    color="darkred",
+                    alpha=0.9,
+                    label="Prediction Score",
+                )
+                ax_top.axhline(y=0.5, color="black", linestyle="-", linewidth=1.6, alpha=0.85)
+                ax_top.set_ylim(pred_min, pred_max)
+                ax_top.set_xlim(-0.2, n_points - 0.8)
+                ax_top.set_title(model, fontsize=13, fontweight="bold", pad=10)
+                ax_top.grid(True, alpha=0.25, linestyle="--")
+
+                if j == 0:
+                    ax_top.set_ylabel("Prediction Score\n(P > 0.5 = Fake)", fontsize=11, fontweight="bold")
+                else:
+                    ax_top.set_ylabel("")
+
+                ax_top.legend(
+                    loc="upper right",
+                    fontsize=8,
+                    frameon=True,
+                )
+
+                # BOTTOM
+                ax_bottom.plot(
+                    x,
+                    d_col[col],
+                    "o-",
+                    linewidth=2.4,
+                    markersize=5.5,
+                    color="steelblue",
+                    alpha=0.85,
+                    label=col.replace("_", " ").title(),
+                )
+                ax_bottom.set_ylim(*feat_ylim)
+                ax_bottom.set_xlim(-0.2, n_points - 0.8)
+                ax_bottom.grid(True, alpha=0.25, linestyle="--")
+
+                if j == 0:
+                    ax_bottom.set_ylabel("Feature Value", fontsize=11, fontweight="bold")
+                else:
+                    ax_bottom.set_ylabel("")
+
+                ax_bottom.set_xlabel("File Index", fontsize=10)
+                ax_bottom.set_xticks(x)
+                ax_bottom.set_xticklabels([str(i) for i in x], fontsize=8)
+
+                ax_bottom.legend(
+                    loc="upper right",
+                    fontsize=8,
+                    frameon=True,
+                )
+
+                # mapowanie POD KAŻDĄ kolumną
+                short_labels = []
+                for i in range(n_points):
+                    if i < len(model_files):
+                        f = str(model_files[i])
+                        label = f"{i}: {f[:18]}..." if len(f) > 18 else f"{i}: {f}"
+                    else:
+                        label = f"{i}: ---"
+                    short_labels.append(label)
+
+                bbox = ax_bottom.get_position()
+                x_center = (bbox.x0 + bbox.x1) / 2
+
+                fig.text(
+                    x_center,
+                    0.06,
+                    "\n".join(short_labels),
+                    ha="center",
+                    va="bottom",
+                    fontsize=7.2,
+                    bbox=dict(
+                        facecolor="white",
+                        edgecolor="lightgray",
+                        boxstyle="round,pad=0.30",
+                        alpha=0.95,
+                    ),
+                )
+
+            fig.suptitle(
+                f"{feature_base.replace('_', ' ').title()} - {stat.title()} vs Predictions",
+                fontsize=16,
+                fontweight="bold",
+                y=0.97,
+            )
+
+            safe_col = re.sub(r"[^a-zA-Z0-9_]", "_", col)
+            outfile = feature_dir / f"{safe_col}_all_models_fixed10.jpg"
+            plt.savefig(outfile, dpi=dpi, bbox_inches="tight", facecolor="white")
+            plt.close()
+
+            print(f"Saved: {outfile}")
+
+import re
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+
+
+def plot_predictions_and_features_grid_sorted_by_prediction(
+    df_features: pd.DataFrame,
+    output_dir: Path,
+    model_order: list[str] | None = None,
+    n_points: int = 10,
+    dpi: int = 300,
+):
+    """
+    Jeden plik JPG na jedną cechę/statystykę.
+    Struktura zapisu:
+        output_dir/
+            predictions_and_features_grid_sorted_by_prediction/
+                f0/
+                    f0_min_all_models_sorted_by_prediction.jpg
+                    f0_mean_all_models_sorted_by_prediction.jpg
+                    ...
+                spectralcentroid/
+                    spectralcentroid_min_all_models_sorted_by_prediction.jpg
+                    ...
+
+    Układ wykresu:
+    - 2 wiersze x N kolumn
+    - kolumny: REAL, ElevenLabs, SUNO, SUNO PRO, UDIO
+    - górny wiersz: prediction_score
+    - dolny wiersz: wartość cechy
+    - wspólna oś Y w obrębie każdego wiersza
+    - oś X lokalna dla każdego modelu: 0..n_points-1
+    - próbki w każdej kolumnie posortowane rosnąco po prediction_score
+    - mapowanie indeksów pod każdą kolumną
+    """
+
+    try:
+        setup_professional_style()
+    except NameError:
+        pass
+
+    sns.set_theme(style="whitegrid")
+
+    outputdir = output_dir / "predictions_and_features_grid_sorted_by_prediction"
+    outputdir.mkdir(parents=True, exist_ok=True)
+
+    df = df_features.copy()
+
+    if "track_stem" not in df.columns and "trackstem" in df.columns:
+        df["track_stem"] = df["trackstem"]
+
+    required_cols = {"model", "track_stem", "prediction_score"}
+    missing = required_cols - set(df.columns)
+    if missing:
+        raise ValueError(f"Brakuje wymaganych kolumn: {sorted(missing)}")
+
+    if model_order is None:
+        model_order = ["REAL", "ElevenLabs", "SUNO", "SUNO_PRO", "UDIO"]
+
+    available_models = set(df["model"].dropna().unique())
+    models = [m for m in model_order if m in available_models]
+
+    if not models:
+        raise ValueError("Brak oczekiwanych modeli po normalizacji nazw.")
+
+    feature_groups = build_feature_groups(df)
+
+    def prepare_model_subset_sorted_by_prediction(
+        df_model: pd.DataFrame, value_col: str, n_points: int
+    ):
+        # Ustalamy kolejność próbek na podstawie najmniejszego prediction_score per track
+        order_df = (
+            df_model[["track_stem", "prediction_score"]]
+            .dropna(subset=["track_stem", "prediction_score"])
+            .groupby("track_stem", as_index=False)["prediction_score"]
+            .first()
+            .sort_values(["prediction_score", "track_stem"], ascending=[True, True])
+            .head(n_points)
+            .reset_index(drop=True)
+        )
+
+        model_files = order_df["track_stem"].tolist()
+        file_idx_map = {f: i for i, f in enumerate(model_files)}
+
+        df_model = df_model[df_model["track_stem"].isin(model_files)].copy()
+        df_model["file_index"] = df_model["track_stem"].map(file_idx_map)
+
+        d_pred = (
+            df_model[["file_index", "prediction_score"]]
+            .dropna()
+            .sort_values("file_index")
+            .drop_duplicates(subset=["file_index"], keep="first")
+            .set_index("file_index")
+            .reindex(range(n_points))
+            .reset_index()
+            .rename(columns={"index": "file_index"})
+        )
+
+        d_col = (
+            df_model[["file_index", value_col]]
+            .dropna()
+            .sort_values("file_index")
+            .drop_duplicates(subset=["file_index"], keep="first")
+            .set_index("file_index")
+            .reindex(range(n_points))
+            .reset_index()
+            .rename(columns={"index": "file_index"})
+        )
+
+        return model_files, d_pred, d_col
+
+    for feature_base, column_line in sorted(feature_groups.items()):
+        feature_dir = outputdir / feature_base
+        feature_dir.mkdir(parents=True, exist_ok=True)
+
+        stat_order = ["min", "mean", "std", "max"]
+        columns_sorted = sorted(
+            column_line,
+            key=lambda x: next((i for i, stat in enumerate(stat_order) if stat == x[1]), 999)
+        )
+
+        for col, stat in columns_sorted:
+            if col not in df.columns:
+                continue
+
+            any_non_empty = False
+            prepared = {}
+
+            for model in models:
+                df_model = df[df["model"] == model].copy()
+                if df_model.empty:
+                    continue
+
+                model_files, d_pred, d_col = prepare_model_subset_sorted_by_prediction(
+                    df_model, col, n_points
+                )
+
+                prepared[model] = {
+                    "files": model_files,
+                    "pred": d_pred,
+                    "feat": d_col,
+                }
+
+                if not d_col[col].dropna().empty:
+                    any_non_empty = True
+
+            if not any_non_empty:
+                continue
+
+            ncols = len(models)
+            x = np.arange(n_points)
+
+            fig, axes = plt.subplots(
+                2,
+                ncols,
+                figsize=(4.8 * ncols, 8.8),
+                sharex=False,
+                sharey="row",
+                squeeze=False,
+                gridspec_kw={"height_ratios": [1, 1.25]},
+            )
+
+            fig.subplots_adjust(
+                left=0.06,
+                right=0.99,
+                top=0.90,
+                bottom=0.26,
+                wspace=0.18,
+                hspace=0.22,
+            )
+
+            pred_min, pred_max = 0.0, 1.0
+
+            feat_vals = []
+            for model in models:
+                if model in prepared:
+                    vals = prepared[model]["feat"][col].dropna().values
+                    if len(vals) > 0:
+                        feat_vals.extend(vals.tolist())
+
+            if feat_vals:
+                feat_min = min(feat_vals)
+                feat_max = max(feat_vals)
+                if feat_min == feat_max:
+                    margin = 1.0 if feat_min == 0 else abs(feat_min) * 0.1
+                else:
+                    margin = (feat_max - feat_min) * 0.08
+                feat_ylim = (feat_min - margin, feat_max + margin)
+            else:
+                feat_ylim = (0, 1)
+
+            for j, model in enumerate(models):
+                ax_top = axes[0, j]
+                ax_bottom = axes[1, j]
+
+                if model not in prepared:
+                    ax_top.set_visible(False)
+                    ax_bottom.set_visible(False)
+                    continue
+
+                d_pred = prepared[model]["pred"]
+                d_col = prepared[model]["feat"]
+                model_files = prepared[model]["files"]
+
+                ax_top.plot(
+                    x,
+                    d_pred["prediction_score"],
+                    "o-",
+                    linewidth=2.4,
+                    markersize=5.5,
+                    color="darkred",
+                    alpha=0.9,
+                    label="Prediction Score",
+                )
+                ax_top.axhline(y=0.5, color="black", linestyle="-", linewidth=1.6, alpha=0.85)
+                ax_top.set_ylim(pred_min, pred_max)
+                ax_top.set_xlim(-0.2, n_points - 0.8)
+                ax_top.set_title(model, fontsize=13, fontweight="bold", pad=10)
+                ax_top.grid(True, alpha=0.25, linestyle="--")
+
+                if j == 0:
+                    ax_top.set_ylabel("Prediction Score\n(P > 0.5 = Fake)", fontsize=11, fontweight="bold")
+                else:
+                    ax_top.set_ylabel("")
+
+                ax_top.legend(loc="upper right", fontsize=8, frameon=True)
+
+                ax_bottom.plot(
+                    x,
+                    d_col[col],
+                    "o-",
+                    linewidth=2.4,
+                    markersize=5.5,
+                    color="steelblue",
+                    alpha=0.85,
+                    label=col.replace("_", " ").title(),
+                )
+                ax_bottom.set_ylim(*feat_ylim)
+                ax_bottom.set_xlim(-0.2, n_points - 0.8)
+                ax_bottom.grid(True, alpha=0.25, linestyle="--")
+
+                if j == 0:
+                    ax_bottom.set_ylabel("Feature Value", fontsize=11, fontweight="bold")
+                else:
+                    ax_bottom.set_ylabel("")
+
+                ax_bottom.set_xlabel("File Index (sorted by prediction)", fontsize=10)
+                ax_bottom.set_xticks(x)
+                ax_bottom.set_xticklabels([str(i) for i in x], fontsize=8)
+                ax_bottom.legend(loc="upper right", fontsize=8, frameon=True)
+
+                short_labels = []
+                for i in range(n_points):
+                    if i < len(model_files):
+                        f = str(model_files[i])
+                        label = f"{i}: {f[:18]}..." if len(f) > 18 else f"{i}: {f}"
+                    else:
+                        label = f"{i}: ---"
+                    short_labels.append(label)
+
+                bbox = ax_bottom.get_position()
+                x_center = (bbox.x0 + bbox.x1) / 2
+
+                fig.text(
+                    x_center,
+                    0.06,
+                    "\n".join(short_labels),
+                    ha="center",
+                    va="bottom",
+                    fontsize=7.2,
+                    bbox=dict(
+                        facecolor="white",
+                        edgecolor="lightgray",
+                        boxstyle="round,pad=0.30",
+                        alpha=0.95,
+                    ),
+                )
+
+            fig.suptitle(
+                f"{feature_base.replace('_', ' ').title()} - {stat.title()} vs Predictions (sorted ascending)",
+                fontsize=16,
+                fontweight="bold",
+                y=0.97,
+            )
+
+            safe_col = re.sub(r"[^a-zA-Z0-9_]", "_", col)
+            outfile = feature_dir / f"{safe_col}_all_models_sorted_by_prediction.jpg"
+            plt.savefig(outfile, dpi=dpi, bbox_inches="tight", facecolor="white")
+            plt.close()
+
+            print(f"Saved: {outfile}")
+
 def plot_features_by_model_line_all(df_features: pd.DataFrame, output_dir: Path):
     """
         Visualization for physical features per model for ALL files.
@@ -1918,13 +2496,18 @@ def main():
     # Scatter plots: feature value vs prediction score, colored by confidence
     # viz_features_vs_prediction_scatter(merged_df, output_root, confidence_threshold=0.3)
 
-    # plot_features_by_model_line_all(merged_df, output_root) - maybe not so useful
+
+    # plot_features_by_model_line_all(merged_df, output_root) # - maybe not so useful
 
     # plot_predictions_and_features_by_model_line_all(merged_df, output_root)
 
+    # plot_predictions_and_features_grid_fixed_10(merged_df, output_root)
+
+    plot_predictions_and_features_grid_sorted_by_prediction(merged_df, output_root)
+
     # plot_overall_correlation_heatmap(merged_df, output_root)
 
-    plot_overall_comparison_table(merged_df, output_root)
+    # plot_overall_comparison_table(merged_df, output_root)
 
 if __name__ == "__main__":
     main()
