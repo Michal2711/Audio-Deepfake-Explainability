@@ -8,6 +8,7 @@ from pathlib import Path
 from datetime import datetime
 import time
 from typing import Iterable, List, NamedTuple, Tuple, Optional, Dict, Any
+import csv
 
 import json
 import numpy as np
@@ -82,6 +83,32 @@ def timed(name: str):
         return wrapper
     return decorator
 
+def append_summary_long(new_results: dict, summary_csv: Path, model_tag: str) -> None:
+    """Dopisuje do jednego długiego CSV: model, folder, utwor, pasmo, delta.
+
+    model_tag: 'sonics' albo 'artifactnet' - pozwala porownywac modele w jednym pliku.
+    Format dlugi (tidy) jest idealny do pivotow i wykresow porownawczych.
+    """
+    summary_csv.parent.mkdir(parents=True, exist_ok=True)
+    write_header = not summary_csv.exists()
+    with open(summary_csv, "a", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        if write_header:
+            w.writerow(["model", "folder", "file_name", "component",
+                        "low_hz", "high_hz", "band", "delta", "baseline_pred"])
+        for _model_name, files in new_results.items():
+            for fkey, data in files.items():
+                folder = data.get("folder", "")
+                baseline = None
+                comps = data.get("components", {})
+                if comps:
+                    baseline = next(iter(comps.values())).get("baseline_pred_mean")
+                for b in data.get("bands", []):
+                    low, high = float(b["low"]), float(b["high"])
+                    w.writerow([model_tag, folder, data.get("file_name", fkey),
+                                b.get("component", "mixture"), low, high,
+                                f"{int(low)}-{int(high)}Hz",
+                                float(b["importance"]), baseline])
 
 def append_update_fbp_results(
     new_results: dict, 
@@ -328,7 +355,8 @@ class FrequencyBandPerturbation:
                  lufs: Optional[float] = None,
                  checkpoint_dir: Optional[str | Path] = None,
                  save_perturbed_audio_only: bool = False,
-                 save_reversed_perturbed_audio_only: bool = False
+                 save_reversed_perturbed_audio_only: bool = False,
+                 detector_type = 'sonics' # for logging purposes, can be 'sonics' or 'artifactnet'
     ):
         self.predictor = predictor
         self.preset = preset
@@ -367,6 +395,8 @@ class FrequencyBandPerturbation:
 
         self.normalize_loudness = normalize_loudness
         self.lufs = lufs
+
+        self.detector_type = detector_type
 
         self.profiler = TimeAggregator()
 
@@ -551,6 +581,8 @@ class FrequencyBandPerturbation:
         try:
             raw_prob = self._predict(sig)
             orig_prob = self._predict(self._roundtrip(sig))
+            print(f"[Info] Raw prediction for {component_name} of {audio_path}: {raw_prob:.4f}")
+            print(f"[Info] Original prediction for {component_name} of {audio_path}: {orig_prob:.4f}")
         except Exception as pred_err:
             error_msg = (
                 f"Prediction error for component {component_name}: "
@@ -685,9 +717,11 @@ class FrequencyBandPerturbation:
             file_name: Optional[str] = None
         ) -> list[FBDResult]:
 
+        print(f"\nProcessing file: {audio_path} (attempt {file_attempt + 1}/{max_file_retries})")
         y, _ = librosa.load(audio_path, sr=self.sr, duration=self.duration, mono=True)
 
         components = self._separate_sources(y)
+        print(f"    🎛️  Separated components: {list(components.keys())}")
         target_names = [nm for nm in list(components.keys()) if nm in self.separation_targets]
         
         if not target_names:
@@ -858,7 +892,7 @@ class FrequencyBandPerturbation:
                     "global_max_importance": float(global_map.max()),
                     "global_min_importance": float(global_map.min()),
                     "global_std_importance": float(global_map.std()),
-                    # "bands": all_batch_importances,
+                    "bands": all_batch_importances,
                 }
             
             except Exception as e:
@@ -977,6 +1011,11 @@ class FrequencyBandPerturbation:
                                 new_results=wrapper,
                                 results_path=results_path,
                             )
+                            append_summary_long(
+                                new_results=wrapper,
+                                summary_csv=results_path.parent / "fbp_summary_long.csv",
+                                model_tag=self.detector_type
+                            )
                         if len(results) % tmp_save_freq == 0:
                                 pd.DataFrame(results).to_csv(tmp_file, index=False)
                                 print(f"🔄 Auto-saved progress to {tmp_file}")
@@ -1040,6 +1079,78 @@ class FrequencyBandPerturbation:
             return pd.DataFrame()
         return pd.DataFrame(rows)
 
+    # def visualize_results(self, results_df: pd.DataFrame, output_dir: str | Path = "fbp_results") -> None:
+    #     out = Path(output_dir)
+    #     out.mkdir(parents=True, exist_ok=True)
+
+    #     band_df = self.expand_band_level_results(results_df)
+    #     if band_df.empty:
+    #         print("⚠️ No bands data")
+    #         return
+
+    #     band_order = sorted(band_df["band"].unique(), key=lambda x: int(str(x).split("-")[0]))
+
+    #     # 1. HEATMAP MODEL × BAND
+    #     pivot_model_band = band_df.pivot_table(index="folder", columns="band", values="delta", aggfunc="mean").reindex(columns=band_order)
+    #     plt.figure(figsize=(14, 8))
+    #     sns.heatmap(pivot_model_band, annot=True, fmt=".3f", cmap="coolwarm", center=0, linewidths=0.5, 
+    #                 cbar_kws={"label": "Mean Δ"})
+    #     plt.title("Average prediction change (Δ) per model and band", fontsize=14, fontweight="bold")
+    #     plt.xlabel("Band (Hz)", fontsize=12)
+    #     plt.ylabel("Model", fontsize=12)
+    #     plt.tight_layout()
+    #     plt.savefig(out / "heatmap_model_x_band.png", dpi=300, bbox_inches="tight")
+    #     plt.close()
+
+    #     # 2. HEATMAP COMPONENT × BAND
+    #     pivot_comp_band = band_df.pivot_table(index="component", columns="band", values="delta", aggfunc="mean").reindex(columns=band_order)
+    #     plt.figure(figsize=(12, 8))
+    #     sns.heatmap(pivot_comp_band, annot=True, fmt=".3f", cmap="coolwarm", center=0, linewidths=0.5,
+    #                 cbar_kws={"label": "Mean Δ"})
+    #     plt.title("Average Δ per component and band", fontsize=14, fontweight="bold")
+    #     plt.xlabel("Band (Hz)")
+    #     plt.ylabel("Component")
+    #     plt.tight_layout()
+    #     plt.savefig(out / "heatmap_component_x_band.png", dpi=300, bbox_inches="tight")
+    #     plt.close()
+
+    #     # 3. TOP-K PASM
+    #     band_df["abs_delta"] = band_df["delta"].abs()
+    #     plt.figure(figsize=(14, 8))
+    #     sns.barplot(data=band_df, x="folder", y="abs_delta", hue="band")
+    #     plt.title("Average |Δ| per model and band")
+    #     plt.xlabel("Model")
+    #     plt.ylabel("|Prediction change|")
+    #     plt.legend(title="Band (Hz)", bbox_to_anchor=(1.05, 1), loc="upper left")
+    #     plt.tight_layout()
+    #     plt.savefig(out / "all_bands_horizontal.png", dpi=300)
+
+    #     # 4. BOXPLOT Δ per BAND + COMPONENT
+    #     plt.figure(figsize=(16, 8))
+    #     sns.boxplot(data=band_df, x="band", y="delta", hue="component")
+    #     plt.title("Distribution of Δ per band and component", fontsize=14, fontweight="bold")
+    #     plt.xticks(rotation=45)
+    #     plt.legend(title="Component", bbox_to_anchor=(1.05, 1), loc="upper left")
+    #     plt.tight_layout()
+    #     plt.savefig(out / "boxplot_delta_per_band_component.png", dpi=300, bbox_inches="tight")
+    #     plt.close()
+
+    #     # 5. GLOBAL per MODEL
+    #     if "global_mean_importance" in results_df.columns:
+    #         global_mean = results_df.groupby("folder")["global_mean_importance"].mean().sort_values()
+            
+    #         plt.figure(figsize=(10, 6))
+    #         global_mean.plot(kind="bar", color="steelblue", alpha=0.8)
+    #         plt.title("Average global importance per model")
+    #         plt.ylabel("Global mean importance")
+    #         plt.xticks(rotation=45)
+    #         plt.grid(axis="y", alpha=0.3)
+    #         plt.tight_layout()
+    #         plt.savefig(out / "global_importance_per_model.png", dpi=300, bbox_inches="tight")
+    #         plt.close()
+
+    #     print(f"✅ {len(list(out.glob('*.png')))} plots save in {out}")
+
     def visualize_results(self, results_df: pd.DataFrame, output_dir: str | Path = "fbp_results") -> None:
         out = Path(output_dir)
         out.mkdir(parents=True, exist_ok=True)
@@ -1050,67 +1161,93 @@ class FrequencyBandPerturbation:
             return
 
         band_order = sorted(band_df["band"].unique(), key=lambda x: int(str(x).split("-")[0]))
-
-        # 1. HEATMAP MODEL × BAND
-        pivot_model_band = band_df.pivot_table(index="folder", columns="band", values="delta", aggfunc="mean").reindex(columns=band_order)
-        plt.figure(figsize=(14, 8))
-        sns.heatmap(pivot_model_band, annot=True, fmt=".3f", cmap="coolwarm", center=0, linewidths=0.5, 
-                    cbar_kws={"label": "Mean Δ"})
-        plt.title("Average prediction change (Δ) per model and band", fontsize=14, fontweight="bold")
-        plt.xlabel("Band (Hz)", fontsize=12)
-        plt.ylabel("Model", fontsize=12)
-        plt.tight_layout()
-        plt.savefig(out / "heatmap_model_x_band.png", dpi=300, bbox_inches="tight")
-        plt.close()
-
-        # 2. HEATMAP COMPONENT × BAND
-        pivot_comp_band = band_df.pivot_table(index="component", columns="band", values="delta", aggfunc="mean").reindex(columns=band_order)
-        plt.figure(figsize=(12, 8))
-        sns.heatmap(pivot_comp_band, annot=True, fmt=".3f", cmap="coolwarm", center=0, linewidths=0.5,
-                    cbar_kws={"label": "Mean Δ"})
-        plt.title("Average Δ per component and band", fontsize=14, fontweight="bold")
-        plt.xlabel("Band (Hz)")
-        plt.ylabel("Component")
-        plt.tight_layout()
-        plt.savefig(out / "heatmap_component_x_band.png", dpi=300, bbox_inches="tight")
-        plt.close()
-
-        # 3. TOP-K PASM
         band_df["abs_delta"] = band_df["delta"].abs()
+
+        # 0. LINE PROFILE: |Δ| per band, one line per source (main plot)
+        prof = band_df.groupby(["folder", "band"])["abs_delta"].mean().reset_index()
+        plt.figure(figsize=(12, 6))
+        sns.lineplot(data=prof, x="band", y="abs_delta", hue="folder", marker="o", sort=False)
+        plt.xticks(ticks=range(len(band_order)), labels=band_order, rotation=45, ha="right")
+        plt.title("Frequency-band sensitivity per source", fontsize=14, fontweight="bold")
+        plt.xlabel("Band (Hz)")
+        plt.ylabel("Mean |Δ prediction|")
+        plt.legend(title="Source", bbox_to_anchor=(1.02, 1), loc="upper left")
+        plt.tight_layout()
+        plt.savefig(out / "band_profile_per_source.png", dpi=300, bbox_inches="tight")
+        plt.close()
+
+        # 1. HEATMAP SOURCE × BAND (signed Δ -> shows direction toward Fake/Real)
+        pivot_source_band = band_df.pivot_table(
+            index="folder", columns="band", values="delta", aggfunc="mean"
+        ).reindex(columns=band_order)
+        plt.figure(figsize=(14, 8))
+        sns.heatmap(pivot_source_band, annot=True, fmt=".3f", cmap="coolwarm", center=0,
+                    linewidths=0.5, cbar_kws={"label": "Mean Δ"})
+        plt.title("Average prediction change (Δ) per source and band", fontsize=14, fontweight="bold")
+        plt.xlabel("Band (Hz)", fontsize=12)
+        plt.ylabel("Source", fontsize=12)
+        plt.tight_layout()
+        plt.savefig(out / "heatmap_source_x_band.png", dpi=300, bbox_inches="tight")
+        plt.close()
+
+        # 2. HEATMAP COMPONENT × BAND (only when more than one component is present)
+        if band_df["component"].nunique() > 1:
+            pivot_comp_band = band_df.pivot_table(
+                index="component", columns="band", values="delta", aggfunc="mean"
+            ).reindex(columns=band_order)
+            plt.figure(figsize=(12, 8))
+            sns.heatmap(pivot_comp_band, annot=True, fmt=".3f", cmap="coolwarm", center=0,
+                        linewidths=0.5, cbar_kws={"label": "Mean Δ"})
+            plt.title("Average Δ per component and band", fontsize=14, fontweight="bold")
+            plt.xlabel("Band (Hz)")
+            plt.ylabel("Component")
+            plt.tight_layout()
+            plt.savefig(out / "heatmap_component_x_band.png", dpi=300, bbox_inches="tight")
+            plt.close()
+
+        # 3. GROUPED BARPLOT: |Δ| per source and band
         plt.figure(figsize=(14, 8))
         sns.barplot(data=band_df, x="folder", y="abs_delta", hue="band")
-        plt.title("Average |Δ| per model and band")
-        plt.xlabel("Model")
+        plt.title("Average |Δ| per source and band")
+        plt.xlabel("Source")
         plt.ylabel("|Prediction change|")
         plt.legend(title="Band (Hz)", bbox_to_anchor=(1.05, 1), loc="upper left")
         plt.tight_layout()
-        plt.savefig(out / "all_bands_horizontal.png", dpi=300)
-
-        # 4. BOXPLOT Δ per BAND + COMPONENT
-        plt.figure(figsize=(16, 8))
-        sns.boxplot(data=band_df, x="band", y="delta", hue="component")
-        plt.title("Distribution of Δ per band and component", fontsize=14, fontweight="bold")
-        plt.xticks(rotation=45)
-        plt.legend(title="Component", bbox_to_anchor=(1.05, 1), loc="upper left")
-        plt.tight_layout()
-        plt.savefig(out / "boxplot_delta_per_band_component.png", dpi=300, bbox_inches="tight")
+        plt.savefig(out / "all_bands_per_source.png", dpi=300, bbox_inches="tight")
         plt.close()
 
-        # 5. GLOBAL per MODEL
+        # 4. BOXPLOT: distribution of Δ per band (split by component if available)
+        plt.figure(figsize=(16, 8))
+        if band_df["component"].nunique() > 1:
+            sns.boxplot(data=band_df, x="band", y="delta", hue="component")
+            plt.legend(title="Component", bbox_to_anchor=(1.05, 1), loc="upper left")
+        else:
+            sns.boxplot(data=band_df, x="band", y="delta", hue="folder")
+            plt.legend(title="Source", bbox_to_anchor=(1.05, 1), loc="upper left")
+        plt.title("Distribution of Δ per band", fontsize=14, fontweight="bold")
+        plt.axhline(0, color="black", linewidth=0.8, linestyle="--")
+        plt.xticks(rotation=45, ha="right")
+        plt.xlabel("Band (Hz)")
+        plt.ylabel("Δ prediction")
+        plt.tight_layout()
+        plt.savefig(out / "boxplot_delta_per_band.png", dpi=300, bbox_inches="tight")
+        plt.close()
+
+        # 5. GLOBAL importance per source
         if "global_mean_importance" in results_df.columns:
             global_mean = results_df.groupby("folder")["global_mean_importance"].mean().sort_values()
-            
             plt.figure(figsize=(10, 6))
             global_mean.plot(kind="bar", color="steelblue", alpha=0.8)
-            plt.title("Average global importance per model")
+            plt.title("Average global importance per source")
+            plt.xlabel("Source")
             plt.ylabel("Global mean importance")
-            plt.xticks(rotation=45)
+            plt.xticks(rotation=45, ha="right")
             plt.grid(axis="y", alpha=0.3)
             plt.tight_layout()
-            plt.savefig(out / "global_importance_per_model.png", dpi=300, bbox_inches="tight")
+            plt.savefig(out / "global_importance_per_source.png", dpi=300, bbox_inches="tight")
             plt.close()
 
-        print(f"✅ {len(list(out.glob('*.png')))} plots save in {out}")
+        print(f"✅ {len(list(out.glob('*.png')))} plots saved in {out}")
 
     def visualize_orig_vs_masked_spectrogram(self, S_orig, S_masked, filename, compdir, component, low, high, delta):
         """

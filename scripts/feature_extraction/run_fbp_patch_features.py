@@ -1,5 +1,6 @@
 from __future__ import annotations
 import sys
+import csv
 import json
 from pathlib import Path
 import argparse
@@ -17,6 +18,11 @@ if str(SRC) not in sys.path:
 from band_profile import per_band_spectral_profile, spearman
 from feature_extraction import extract_all_features
 from feature_calculate import append_update_features
+
+try:
+    from scipy.stats import spearmanr
+except ImportError:
+    spearmanr = None
 
 def load_yaml(path: Path):
     with open(path, "r", encoding="utf-8") as f:
@@ -152,6 +158,82 @@ def main():
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2, ensure_ascii=False)
     print("Saved:", out_path)
+
+    real_feat: dict[tuple, dict[str, list]] = defaultdict(
+        lambda: {"flatness": [], "energy_fraction": [], "dynamics_floor": []})
+    for (model_name, _), recs in per_track.items():
+        if model_name != "REAL":
+            continue
+        for r in recs:
+            bk = (r["low"], r["high"])
+            for k in ("flatness", "energy_fraction", "dynamics_floor"):
+                real_feat[bk][k].append(r[k])
+    real_mean = {bk: {k: float(np.nanmean(v)) for k, v in d.items()}
+                 for bk, d in real_feat.items()}
+ 
+    event_rows: list[dict] = []
+    for (model_name, track_stem), recs in per_track.items():
+        for r in recs:
+            bk = (r["low"], r["high"])
+            rm = real_mean.get(bk, {})
+            event_rows.append({
+                "source": model_name,
+                "track": track_stem,
+                "band": f"{int(bk[0])}-{int(bk[1])}Hz",
+                "low": bk[0], "high": bk[1],
+                "delta_p": r["delta_p"],
+                "flatness": r["flatness"],
+                "energy_fraction": r["energy_fraction"],
+                "dynamics_floor": r["dynamics_floor"],
+                "flatness_dev": r["flatness"] - rm.get("flatness", np.nan),
+                "energy_dev": r["energy_fraction"] - rm.get("energy_fraction", np.nan),
+                "floor_dev": r["dynamics_floor"] - rm.get("dynamics_floor", np.nan),
+            })
+ 
+    # zapis dlugiego CSV - do dalszej analizy korelacji per pasmo / per zrodlo
+    ev_csv = output_root / "fbp_events_long.csv"
+    fields = ["source", "track", "band", "low", "high", "delta_p",
+              "flatness", "energy_fraction", "dynamics_floor",
+              "flatness_dev", "energy_dev", "floor_dev"]
+    with open(ev_csv, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=fields)
+        w.writeheader()
+        w.writerows(event_rows)
+    print("Saved:", ev_csv, f"({len(event_rows)} zdarzen)")
+ 
+    # korelacje na zdarzeniach: globalnie (wszystkie zrodla generatywne, bez REAL)
+    def corr(rows: list[dict], feat: str) -> tuple[float, float, int]:
+        dp = np.array([x["delta_p"] for x in rows], float)
+        fv = np.array([x[feat] for x in rows], float)
+        mask = ~(np.isnan(dp) | np.isnan(fv))
+        if mask.sum() < 3 or spearmanr is None:
+            return float("nan"), float("nan"), int(mask.sum())
+        rho, p = spearmanr(dp[mask], fv[mask])
+        return float(rho), float(p), int(mask.sum())
+ 
+    gen_rows = [r for r in event_rows if r["source"] != "REAL"]
+    print("\n=== Korelacje na zdarzeniach (utwor x pasmo), zrodla generatywne ===")
+    event_summary: dict = {"overall": {}, "per_band": {}}
+    for feat in ("flatness_dev", "energy_dev", "floor_dev"):
+        rho, p, n = corr(gen_rows, feat)
+        event_summary["overall"][feat] = {"rho": rho, "p": p, "n": n}
+        print(f"  dP vs {feat:<13} rho={rho:+.3f}  p={p:.3g}  n={n}")
+ 
+    # korelacje per pasmo (czy zaleznosc rozni sie miedzy pasmami)
+    bands_present = sorted({r["band"] for r in gen_rows},
+                           key=lambda s: int(s.split("-")[0]))
+    print("\n=== Per pasmo (dP vs flatness_dev) ===")
+    for b in bands_present:
+        sub = [r for r in gen_rows if r["band"] == b]
+        rho, p, n = corr(sub, "flatness_dev")
+        event_summary["per_band"].setdefault(b, {})["flatness_dev"] = {"rho": rho, "p": p, "n": n}
+        star = " *" if not np.isnan(p) and p < 0.05 else ""
+        print(f"  {b:<14} rho={rho:+.3f}  p={p:.3g}  n={n}{star}")
+ 
+    ev_json = output_root / "fbp_events_correlations.json"
+    with open(ev_json, "w", encoding="utf-8") as f:
+        json.dump(event_summary, f, indent=2, ensure_ascii=False)
+    print("\nSaved:", ev_json)
 
 
 if __name__ == "__main__":

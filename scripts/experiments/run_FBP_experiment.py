@@ -36,6 +36,7 @@ if str(SRC) not in sys.path:
 
 from dsp_band_ops import FrequencyBandPerturbation
 from sonics_api import LocalSonnics, RemoteSonnics
+from artifactnet_api import LocalArtifactNet
 
 
 def load_yaml(path: Path):
@@ -88,23 +89,27 @@ def load_all_bands(folder: str, filename: str, bands_root: Path) -> list:
     return all_bands
 
 def build_predictor(model_cfg: dict):
-    """Builds a predictor with optional retry configuration"""
+    """Buduje predyktor SONICS albo ArtifactNet wg detector_type."""
+    detector_type = str(model_cfg.get("detector_type", "sonics"))
+
     if bool(model_cfg.get("local", False)):
+        if detector_type == "artifactnet":
+            return LocalArtifactNet.from_pretrained(
+                model_path=model_cfg.get("model_path")
+            )
         model_name = str(model_cfg.get("local_model", "awsaf49/sonics-spectttra-alpha-120s"))
-        predictor = LocalSonnics.from_pretrained(model_name)
-    else:
-        retry_cfg = model_cfg.get("retry", {})
-        
-        predictor = RemoteSonnics(
-            space=str(model_cfg.get("remote_space", "awsaf49/sonics-fake-song-detection")),
-            model_time=int(model_cfg.get("model_time", 120)),
-            api_name=str(model_cfg.get("remote_api_name", "/predict")),
-            model_type=str(model_cfg.get("remote_model_type", "SpecTTTra-α")),
-            max_retries=int(retry_cfg.get("max_retries", 10)),
-            initial_delay=float(retry_cfg.get("initial_delay", 3.0)),
-            max_delay=float(retry_cfg.get("max_delay", 120.0)),
-        )
-    return predictor
+        device = str(model_cfg.get("device", "cuda"))
+        return LocalSonnics.from_pretrained(name=model_name, device=device)
+
+    if detector_type != "sonics":
+        raise ValueError("Remote API supports only detector_type='sonics'.")
+    retry_cfg = model_cfg.get("retry", {})
+    return RemoteSonnics(
+        space=str(model_cfg.get("remote_space", "awsaf49/sonics-fake-song-detection")),
+        model_time=int(model_cfg.get("model_time", 120)),
+        api_name=str(model_cfg.get("remote_api_name", "/predict")),
+        model_type=str(model_cfg.get("remote_model_type", "SpecTTTra-α")),
+    )
 
 def save_experiment_config(config: dict, output_dir: Path, experiment_name: str):
     """
@@ -207,7 +212,7 @@ def main():
             print(f"Loading bands from {bands_root}")
             df['bands'] = df.apply(lambda row: load_all_bands(row['folder'], row['file_name'], bands_root), axis=1)
 
-        predictor = LocalSonnics.from_pretrained("awsaf49/sonics-spectttra-alpha-120s")
+        predictor = build_predictor(model_cfg)
         fbp = FrequencyBandPerturbation(predictor=predictor)
         
         viz_dir = output_dir / 'aggregate_visualizations'
