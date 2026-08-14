@@ -62,32 +62,40 @@ def try_num(s):
 
 def extract_run_label(file_path: str) -> str:
     path = Path(file_path)
-    name = str(path).lower()
+
+    if path.name == "explanations.json" and len(path.parents) >= 2:
+        return path.parents[1].name
+
+    return path.parent.name if path.parent.name != '.' else path.stem[:20]
+
+# def extract_run_label(file_path: str) -> str:
+#     path = Path(file_path)
+#     name = str(path).lower()
     
-    if 'minus14' not in name and 'minus23' not in name :
-        return 'Original'
-    elif 'base' in name and 'minus14' in name:
-        return 'm14_base'
-    elif 'base' in name and 'minus23' in name:
-        return 'm23_base'
-    elif 'mp3_192' in name and 'minus14' in name:
-        return 'm14_mp3_192'
-    elif 'mp3_192' in name and 'minus23' in name:
-        return 'm23_mp3_192'
-    elif 'noise_snr30' in name and 'minus14' in name:
-        return 'm14_noise_snr30'
-    elif 'noise_snr30' in name and 'minus23' in name:
-        return 'm23_noise_snr30'
-    elif 'resample22k' in name and 'minus14' in name:
-        return 'm14_resample_22k'
-    elif 'resample22k' in name and 'minus23' in name:
-        return 'm23_resample22k'
-    elif 'reverb_room' in name and 'minus14' in name:
-        return 'm14_reverb_room'
-    elif 'reverb_room' in name and 'minus23' in name:
-        return 'm23_reverb_room'
-    else:
-        return path.parent.name if path.parent.name != '.' else path.stem[:20]
+#     if 'minus14' not in name and 'minus23' not in name :
+#         return 'Original'
+#     elif 'base' in name and 'minus14' in name:
+#         return 'm14_base'
+#     elif 'base' in name and 'minus23' in name:
+#         return 'm23_base'
+#     elif 'mp3_192' in name and 'minus14' in name:
+#         return 'm14_mp3_192'
+#     elif 'mp3_192' in name and 'minus23' in name:
+#         return 'm23_mp3_192'
+#     elif 'noise_snr30' in name and 'minus14' in name:
+#         return 'm14_noise_snr30'
+#     elif 'noise_snr30' in name and 'minus23' in name:
+#         return 'm23_noise_snr30'
+#     elif 'resample22k' in name and 'minus14' in name:
+#         return 'm14_resample_22k'
+#     elif 'resample22k' in name and 'minus23' in name:
+#         return 'm23_resample22k'
+#     elif 'reverb_room' in name and 'minus14' in name:
+#         return 'm14_reverb_room'
+#     elif 'reverb_room' in name and 'minus23' in name:
+#         return 'm23_reverb_room'
+#     else:
+#         return path.parent.name if path.parent.name != '.' else path.stem[:20]
 
 def extract_data_source(text: str) -> str:
     text_upper = text.upper()

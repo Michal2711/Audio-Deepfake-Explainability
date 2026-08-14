@@ -133,6 +133,7 @@ def explain_predictions_segmented(
     predictor,
     segment_duration: float = 10.0,
     model_time: float = 10.0,
+    sr=16000,
     num_samples_lime: int = 500,
     features_output_dir: Optional[str] = None,
     max_samples: int = 5,
@@ -148,9 +149,9 @@ def explain_predictions_segmented(
         ids_to_explain = list(range(1000))
 
     if max_duration is not None:
-        y, sr = librosa.load(audio_path, sr=44100, mono=True, duration=max_duration)
+        y, sr = librosa.load(audio_path, sr=sr, mono=True, duration=max_duration)
     else:
-        y, sr = librosa.load(audio_path, sr=44100, mono=True)
+        y, sr = librosa.load(audio_path, sr=sr, mono=True)
 
     total_duration = len(y) / sr
     total_duration = min(total_duration, model_time)
@@ -200,6 +201,7 @@ def explain_predictions_segmented(
             audio_files=segment_audio_files,
             predictor=predictor,
             model_time=model_time,
+            sr=sr,
             max_samples=max_samples,
             original_predictions=None,
             num_samples_lime=num_samples_lime,
@@ -280,7 +282,7 @@ class LIMEExperimentCheckpoint:
         with open(self.checkpoint_file, 'w', encoding='utf-8') as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
 
-def predict_fn_unified(waveforms, predictor):
+def predict_fn_unified(waveforms, predictor, sr=16000):
     """
     Unified prediction function for LIME (works with Local and Remote).
 
@@ -294,7 +296,7 @@ def predict_fn_unified(waveforms, predictor):
 
     probs = []
     for waveform in waveforms:
-        fake_prob = predictor.predict(waveform, sr=44100)
+        fake_prob = predictor.predict(waveform, sr=sr)
         real_prob = 1 - fake_prob
         probs.append([real_prob, fake_prob])
     
@@ -303,7 +305,8 @@ def predict_fn_unified(waveforms, predictor):
 def explain_predictions_separate(
     audio_files, 
     predictor,
-    model_time, 
+    model_time,
+    sr, 
     max_samples=5, 
     original_predictions=None,
     num_samples_lime=500,
@@ -322,7 +325,7 @@ def explain_predictions_separate(
 
     audio_arrays = []
     for fpath in audio_files[:max_samples]:
-        y, _ = librosa.load(fpath, sr=44100, mono=True, offset=0, duration=model_time)
+        y, _ = librosa.load(fpath, sr=sr, mono=True, offset=0, duration=model_time)
         audio_arrays.append(y)
 
     processed_samples = set()
@@ -385,7 +388,7 @@ def explain_predictions_separate(
                 
                 factorization = SpleeterFactorization(
                     input=waveform_mono,
-                    target_sr=44100,
+                    target_sr=sr,
                     temporal_segmentation_params=1,
                     composition_fn=None,
                     model_name="spleeter:4stems"
@@ -397,7 +400,7 @@ def explain_predictions_separate(
 
                 explanation = explainer.explain_instance(
                     factorization=factorization,
-                    predict_fn=lambda x: predict_fn_unified(x, predictor),
+                    predict_fn=lambda x: predict_fn_unified(x, predictor, sr),
                     num_samples="exhaustive",  # Use all possible combinations of components
                     labels=[FAKE]
                 )
@@ -446,7 +449,7 @@ def explain_predictions_separate(
                         components=factorization.components,
                         component_names=factorization._components_names,
                         influences=influences,
-                        sr=44100,
+                        sr=sr,
                         output_path=features_audio_output_dir,
                         prefix=safe_name
                     )
@@ -455,7 +458,7 @@ def explain_predictions_separate(
                         components=factorization.components,
                         component_names=factorization._components_names,
                         influences=influences,
-                        sr=44100,
+                        sr=sr,
                         output_path=features_audio_output_dir,
                         prefix=safe_name
                     )
@@ -494,7 +497,8 @@ def explain_predictions_separate(
 
 def run_lime_experiment_safe(
     predictor,
-    model_time=120, 
+    model_time=120,
+    sr=16000, 
     explain=False, 
     max_samples_explain=5, 
     dataset_path='../../Data/FakeRealMusic', 
@@ -548,27 +552,36 @@ def run_lime_experiment_safe(
         print(f"   Getting predictions for {len(all_audio)} files...")
 
         if not save_separated_audio_only and not save_reversed_separated_audio_only:
-        
-            original_probs = predictor.predict_batch_from_files(
-                all_audio, 
-                sr=44100,  # For local
-                duration=model_time,  # For local
-                verbose=True,
-            )
+
+            original_probs = []
             
-            predictions = [prob > 0.5 for prob in original_probs]
-            results[folder.name] = predictions
+            for i, audio_file in enumerate(all_audio):
+                print(f"   Predicting {i + 1}/{len(all_audio)}: {audio_file.name}")
+                y, sr = librosa.load(audio_file, sr=sr, duration=model_time, mono=True)
+                prob = predictor.predict(audio_wave=y, sr=sr)
+                original_probs.append(prob)
+                predictions = prob > 0.5
+                results.setdefault(folder.name, []).append(predictions)
+            # original_probs = predictor.predict_batch_from_files(
+            #     all_audio, 
+            #     sr=44100,  # For local
+            #     duration=model_time,  # For local
+            #     verbose=True,
+            # )
+            
+            # predictions = [prob > 0.5 for prob in original_probs]
+            # results[folder.name] = predictions
         
         if explain:
             if full_track_explanations:
 
                 if save_separated_audio_only or save_reversed_separated_audio_only:
                     for fpath in all_audio:
-                        y, _ = librosa.load(fpath, sr=44100, mono=True, offset=0, duration=model_time)
+                        y, _ = librosa.load(fpath, sr=sr, mono=True, offset=0, duration=model_time)
                         
                         factorization = SpleeterFactorization(
                             input=y,
-                            target_sr=44100,
+                            target_sr=sr,
                             temporal_segmentation_params=1,
                             composition_fn=None,
                             model_name="spleeter:4stems"
@@ -583,13 +596,13 @@ def run_lime_experiment_safe(
                             if save_separated_audio_only:
                                 separated_audio_path = Path(features_output_dir_full or "") / folder.name / safe_name / "separated_components" / f"{name}.wav"
                                 separated_audio_path.parent.mkdir(parents=True, exist_ok=True)
-                                sf.write(separated_audio_path, separated_audio, 44100)
+                                sf.write(separated_audio_path, separated_audio, sr)
                                 print(f"   Saved separated component audio: {separated_audio_path}")
                             elif save_reversed_separated_audio_only:
                                 separated_audio = y - separated_audio
                                 separated_audio_path = Path(features_output_dir_full or "") / folder.name / safe_name / "reversed_separated_components" / f"{name}.wav"
                                 separated_audio_path.parent.mkdir(parents=True, exist_ok=True)
-                                sf.write(separated_audio_path, separated_audio, 44100)
+                                sf.write(separated_audio_path, separated_audio, sr)
                                 print(f"   Saved reversed separated component audio: {separated_audio_path}")
                     continue
 
@@ -597,6 +610,7 @@ def run_lime_experiment_safe(
                     audio_files=all_audio,
                     predictor=predictor,
                     model_time=model_time,
+                    sr=sr,
                     max_samples=max_samples_explain,
                     original_predictions=original_probs,
                     num_samples_lime=num_samples_lime,
@@ -638,6 +652,7 @@ def run_lime_experiment_safe(
                         segment_duration=segment_duration,
                         model_time=model_time,
                         num_samples_lime=num_samples_lime,
+                        sr=sr,
                         features_output_dir=features_output_dir_segmented,
                         max_samples=max_samples_explain,
                         model_name = folder.name,

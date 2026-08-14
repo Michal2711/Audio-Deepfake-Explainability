@@ -104,13 +104,20 @@ def main():
                 if component_name not in components:
                     continue
 
+                print(f"Processing component: {component_name} for track: {safe_track_name}")
+                print(f"Component file: {component_file}")
+
                 meta = expl_df.get(model_name, {}).get(safe_track_name, {}).get("explanations", {})
                 importance = meta.get("component_influences", {}).get(component_name, 0.0)
 
-                y, _ = librosa.load(component_file, sr=sr, mono=True)
+                print(f"Importance for {component_name}: {importance}")
+
+                y, _ = librosa.load(component_file, sr=sr, mono=True, offset=0, duration=120)
                 feats = extract_all_features(y, sr)
 
                 feats_with_meta = dict(feats)
+                # feats_with_meta = dict()  # Placeholder for actual feature extraction
+                feats_with_meta["component_name"] = component_name
                 feats_with_meta["importance"] = importance
 
                 model_dict = all_features.setdefault(model_name, {})

@@ -105,11 +105,13 @@ def main():
     output_cfg = config.get('output', {})
     viz_cfg = config.get('visualization', {})
     explanations_variants_cfg = config.get('explanation_variants', {})
+    spectrogram_cfg = config.get('spectrogram', {})
     
     dataset_path = dataset_cfg.get('dataset_path')
     result_path = Path(output_cfg.get('result_path'))
     experiment_name = output_cfg.get('experiment_name', 'lime_exp')
     num_samples_lime = lime_cfg.get('num_samples_lime', 50)
+    sr = spectrogram_cfg.get('sr', 16000)
     full_track_explanations = explanations_variants_cfg.get('full_track_explanations', True)
     segmented_explanations = explanations_variants_cfg.get('segmented_explanations', False)
     segment_duration = explanations_variants_cfg.get('segment_duration', 10)
@@ -183,6 +185,7 @@ def main():
             df, explanations = run_lime_experiment_safe(
                 predictor=predictor,
                 model_time=model_cfg.get('model_time', 120),
+                sr=sr,
                 explain=lime_cfg.get('explain', True),
                 max_samples_explain=lime_cfg.get('max_samples_explain', 5),
                 dataset_path=dataset_path,

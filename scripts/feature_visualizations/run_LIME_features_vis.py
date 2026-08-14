@@ -545,6 +545,371 @@ def plot_audiolime_3rows_multicolumn(features_df: pd.DataFrame, lime_json_path: 
             plt.close()
             print(f"✓ {model}/{safe_feat}_all_components.png")
 
+def plot_audiolime_3rows_multicolumn_flexible(
+    features_df: pd.DataFrame,
+    lime_json_path: Path,
+    output_dir: Path,
+    layout_mode: str = "model_folders",   # "model_folders" | "component_folders"
+    sort_by: str = "prediction",          # "prediction" | "influence"
+    ascending: bool = True,
+    model_order: list[str] | None = None,
+    component_order: list[str] | None = None,
+    dpi: int = 300,
+):
+    """
+    Tworzy wykresy AudioLIME w układzie 3 x N:
+    - wiersz 1: prediction_score
+    - wiersz 2: influence komponentu
+    - wiersz 3: wartość cechy
+
+    layout_mode:
+    - "model_folders": foldery per model, kolumny = komponenty
+    - "component_folders": foldery per komponent, kolumny = modele
+
+    sort_by:
+    - "prediction": sortowanie po prediction_score
+    - "influence": sortowanie po wartości wpływu komponentu
+
+    Struktura:
+    output_dir / 'audiolime_3rows_multicolumn_flexible' / <folder bazowy> / <base_feat_name> / <plik>
+    """
+
+    setup_professional_style()
+    sns.set_theme(style="whitegrid")
+
+    lime_df = load_audiolime_explanations(lime_json_path)
+    full_df = pd.merge(features_df, lime_df, on=["model", "track", "component_name"], how="inner")
+
+    if "track_stem" not in full_df.columns and "trackstem" in full_df.columns:
+        full_df["track_stem"] = full_df["trackstem"]
+
+    output_dir = output_dir / "audiolime_3rows_multicolumn_flexible"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    if component_order is None:
+        component_order = ["vocals0", "drums0", "bass0", "other0"]
+
+    comp_cols = {
+        "vocals0": "vocals0_influence",
+        "drums0": "drums0_influence",
+        "bass0": "bass0_influence",
+        "other0": "other0_influence",
+    }
+
+    comp_display = {
+        "vocals0": "Vocals",
+        "drums0": "Drums",
+        "bass0": "Bass",
+        "other0": "Other",
+    }
+
+    if model_order is None:
+        default_model_order = ["REAL", "ElevenLabs", "SUNO", "SUNO_PRO", "UDIO"]
+        available_models = set(full_df["model"].dropna().unique())
+        model_order = [m for m in default_model_order if m in available_models]
+        rest = [m for m in sorted(available_models) if m not in model_order]
+        model_order.extend(rest)
+
+    exclude_cols = [
+        "model", "track", "track_id", "track_stem", "trackstem",
+        "datatype", "data_type", "component_name", "component_type",
+        "prediction_score", "predicted_class",
+        "vocals0_influence", "drums0_influence", "bass0_influence", "other0_influence",
+        "abs_importance", "importance"
+    ] + list(comp_cols.values())
+
+    feature_cols = [
+        c for c in full_df.columns
+        if pd.api.types.is_numeric_dtype(full_df[c]) and c not in exclude_cols
+    ]
+
+    print(f"All feature cols: {len(feature_cols)}")
+
+    def build_sorted_track_order(group_df: pd.DataFrame, component_name: str):
+        """
+        Zwraca kolejność track_stem dla danej grupy (model albo komponent),
+        posortowaną po prediction_score lub influence.
+        """
+        if sort_by == "prediction":
+            sort_df = (
+                group_df.groupby("track_stem", as_index=False)["prediction_score"]
+                .mean()
+                .rename(columns={"prediction_score": "sort_value"})
+            )
+        elif sort_by == "influence":
+            influence_col = comp_cols[component_name]
+            comp_df = group_df[group_df["component_name"] == component_name].copy()
+            sort_df = (
+                comp_df.groupby("track_stem", as_index=False)[influence_col]
+                .mean()
+                .rename(columns={influence_col: "sort_value"})
+            )
+        else:
+            raise ValueError("sort_by musi być jednym z: 'prediction', 'influence'")
+
+        sort_df["track_stem"] = sort_df["track_stem"].astype(str)
+        sort_df = sort_df.sort_values(
+            by=["sort_value", "track_stem"],
+            ascending=[ascending, True]
+        ).reset_index(drop=True)
+
+        return sort_df["track_stem"].tolist(), sort_df
+
+    def safe_name(x: str) -> str:
+        return re.sub(r"[^a-zA-Z0-9_]", "_", str(x))
+
+    if layout_mode == "model_folders":
+        outer_items = model_order
+        n_cols = len(component_order)
+    elif layout_mode == "component_folders":
+        outer_items = component_order
+        n_cols = len(model_order)
+    else:
+        raise ValueError("layout_mode musi być jednym z: 'model_folders', 'component_folders'")
+
+    for outer_item in outer_items:
+        outer_dir = output_dir / safe_name(outer_item)
+        outer_dir.mkdir(parents=True, exist_ok=True)
+
+        for feat_col in feature_cols:
+            if full_df[feat_col].isna().all():
+                continue
+
+            base_feat_name = re.sub(r"_(mean|std|min|max)$", "", feat_col)
+            base_feat_dir = outer_dir / base_feat_name
+            base_feat_dir.mkdir(exist_ok=True, parents=True)
+
+            fig, axes = plt.subplots(
+                3, n_cols, figsize=(5 * n_cols, 12),
+                sharex="col", sharey="row", squeeze=False
+            )
+
+            pred_global = []
+            infl_global = []
+            feat_global = []
+
+            prepared = []
+
+            if layout_mode == "model_folders":
+                model = outer_item
+                model_df = full_df[full_df["model"] == model].copy()
+                if model_df.empty:
+                    plt.close(fig)
+                    continue
+
+                for comp in component_order:
+                    comp_df = model_df[model_df["component_name"] == comp].copy()
+                    track_order, _ = build_sorted_track_order(model_df, comp)
+                    file_idx_map = {stem: i for i, stem in enumerate(track_order)}
+
+                    pred_series = (
+                        model_df.groupby("track_stem", as_index=False)["prediction_score"]
+                        .mean()
+                    )
+                    pred_series["file_index"] = pred_series["track_stem"].map(file_idx_map)
+                    pred_series = pred_series.dropna(subset=["file_index"]).sort_values("file_index")
+
+                    infl_col = comp_cols[comp]
+                    infl_series = (
+                        comp_df.groupby("track_stem", as_index=False)[infl_col]
+                        .mean()
+                    )
+                    infl_series["file_index"] = infl_series["track_stem"].map(file_idx_map)
+                    infl_series = infl_series.dropna(subset=["file_index"]).sort_values("file_index")
+
+                    feat_series = (
+                        comp_df.groupby("track_stem", as_index=False)[feat_col]
+                        .mean()
+                    )
+                    feat_series["file_index"] = feat_series["track_stem"].map(file_idx_map)
+                    feat_series = feat_series.dropna(subset=["file_index"]).sort_values("file_index")
+
+                    pred_global.extend(pred_series["prediction_score"].dropna().tolist())
+                    infl_global.extend(infl_series[infl_col].dropna().tolist())
+                    feat_global.extend(feat_series[feat_col].dropna().tolist())
+
+                    prepared.append({
+                        "column_key": comp,
+                        "title_top": "Predictions",
+                        "title_mid": f"{comp_display[comp]} LIME",
+                        "title_bottom": f"{comp_display[comp]} {feat_col.replace('_', ' ').title()}",
+                        "track_order": track_order,
+                        "pred_series": pred_series,
+                        "infl_series": infl_series,
+                        "feat_series": feat_series,
+                        "infl_col": infl_col,
+                    })
+
+                suptitle = f"{model}: {feat_col.replace('_', ' ').title()} | Components"
+
+            else:
+                component = outer_item
+
+                for model in model_order:
+                    model_df = full_df[full_df["model"] == model].copy()
+                    comp_df = model_df[model_df["component_name"] == component].copy()
+                    if comp_df.empty:
+                        prepared.append(None)
+                        continue
+
+                    track_order, _ = build_sorted_track_order(model_df, component)
+                    file_idx_map = {stem: i for i, stem in enumerate(track_order)}
+
+                    pred_series = (
+                        model_df.groupby("track_stem", as_index=False)["prediction_score"]
+                        .mean()
+                    )
+                    pred_series["file_index"] = pred_series["track_stem"].map(file_idx_map)
+                    pred_series = pred_series.dropna(subset=["file_index"]).sort_values("file_index")
+
+                    infl_col = comp_cols[component]
+                    infl_series = (
+                        comp_df.groupby("track_stem", as_index=False)[infl_col]
+                        .mean()
+                    )
+                    infl_series["file_index"] = infl_series["track_stem"].map(file_idx_map)
+                    infl_series = infl_series.dropna(subset=["file_index"]).sort_values("file_index")
+
+                    feat_series = (
+                        comp_df.groupby("track_stem", as_index=False)[feat_col]
+                        .mean()
+                    )
+                    feat_series["file_index"] = feat_series["track_stem"].map(file_idx_map)
+                    feat_series = feat_series.dropna(subset=["file_index"]).sort_values("file_index")
+
+                    pred_global.extend(pred_series["prediction_score"].dropna().tolist())
+                    infl_global.extend(infl_series[infl_col].dropna().tolist())
+                    feat_global.extend(feat_series[feat_col].dropna().tolist())
+
+                    prepared.append({
+                        "column_key": model,
+                        "title_top": f"{model} Predictions",
+                        "title_mid": f"{model} {comp_display[component]} LIME",
+                        "title_bottom": f"{model} {feat_col.replace('_', ' ').title()}",
+                        "track_order": track_order,
+                        "pred_series": pred_series,
+                        "infl_series": infl_series,
+                        "feat_series": feat_series,
+                        "infl_col": infl_col,
+                    })
+
+                suptitle = f"{comp_display[component]}: {feat_col.replace('_', ' ').title()} | Models"
+
+            if not prepared or all(p is None for p in prepared):
+                plt.close(fig)
+                continue
+
+            pred_ylim = (0.0, 1.0)
+
+            if infl_global:
+                infl_min, infl_max = min(infl_global), max(infl_global)
+                infl_margin = (infl_max - infl_min) * 0.08 if infl_max != infl_min else 0.1
+                infl_ylim = (infl_min - infl_margin, infl_max + infl_margin)
+            else:
+                infl_ylim = (-1, 1)
+
+            if feat_global:
+                feat_min, feat_max = min(feat_global), max(feat_global)
+                feat_margin = (feat_max - feat_min) * 0.08 if feat_max != feat_min else 0.1
+                feat_ylim = (feat_min - feat_margin, feat_max + feat_margin)
+            else:
+                feat_ylim = (0, 1)
+
+            for j in range(n_cols):
+                item = prepared[j]
+                ax_top = axes[0, j]
+                ax_mid = axes[1, j]
+                ax_bottom = axes[2, j]
+
+                if item is None:
+                    ax_top.set_visible(False)
+                    ax_mid.set_visible(False)
+                    ax_bottom.set_visible(False)
+                    continue
+
+                pred_series = item["pred_series"]
+                infl_series = item["infl_series"]
+                feat_series = item["feat_series"]
+                track_order = item["track_order"]
+                infl_col = item["infl_col"]
+
+                x_pred = pred_series["file_index"].to_numpy()
+                y_pred = pred_series["prediction_score"].to_numpy()
+
+                x_infl = infl_series["file_index"].to_numpy()
+                y_infl = infl_series[infl_col].to_numpy()
+
+                x_feat = feat_series["file_index"].to_numpy()
+                y_feat = feat_series[feat_col].to_numpy()
+
+                ax_top.plot(x_pred, y_pred, "o-", lw=2.5, ms=6, color="darkred", alpha=0.9)
+                ax_top.axhline(0.5, color="black", ls="-", lw=2, alpha=0.8)
+                ax_top.set_title(item["title_top"], fontweight="bold")
+                ax_top.set_ylim(*pred_ylim)
+                ax_top.grid(alpha=0.3, ls="--")
+
+                ax_mid.plot(x_infl, y_infl, "o-", lw=2.5, ms=6, color="purple", alpha=0.85)
+                ax_mid.axhline(0, color="gray", ls=":", lw=2)
+                ax_mid.set_title(item["title_mid"], fontweight="bold")
+                ax_mid.set_ylim(*infl_ylim)
+                ax_mid.grid(alpha=0.3, ls="--")
+
+                ax_bottom.plot(x_feat, y_feat, "o-", lw=2.5, ms=6, color="steelblue", alpha=0.85)
+                ax_bottom.set_title(item["title_bottom"], fontweight="bold")
+                ax_bottom.set_ylim(*feat_ylim)
+                ax_bottom.grid(alpha=0.3, ls="--")
+                ax_bottom.set_xlabel(
+                    f"File Index (sorted by {sort_by}, {'asc' if ascending else 'desc'})"
+                )
+
+                if j == 0:
+                    ax_top.set_ylabel("Prediction Score", fontweight="bold")
+                    ax_mid.set_ylabel("Component Influence", fontweight="bold")
+                    ax_bottom.set_ylabel("Feature Value", fontweight="bold")
+
+                n_files = len(track_order)
+                if n_files > 0:
+                    max_x = max(n_files - 1, 0)
+                    ax_top.set_xlim(-0.2, max_x + 0.2)
+                    ax_mid.set_xlim(-0.2, max_x + 0.2)
+                    ax_bottom.set_xlim(-0.2, max_x + 0.2)
+
+                short_labels = []
+                for i, s in enumerate(track_order[:10]):
+                    s = str(s)
+                    short_labels.append(f"{i}: {s[:25]}..." if len(s) > 25 else f"{i}: {s}")
+
+                bbox = ax_bottom.get_position()
+                x_center = (bbox.x0 + bbox.x1) / 2
+
+                fig.text(
+                    x_center, 0.03,
+                    "File Mapping:\n" + "\n".join(short_labels),
+                    fontsize=9,
+                    va="bottom",
+                    ha="center",
+                    bbox=dict(
+                        facecolor="white",
+                        edgecolor="gray",
+                        boxstyle="round,pad=0.3",
+                        alpha=0.95
+                    )
+                )
+
+            plt.suptitle(suptitle, fontsize=16, y=0.98)
+            plt.tight_layout(rect=[0, 0.07, 1, 0.96])
+
+            safe_feat = safe_name(feat_col)
+
+            if layout_mode == "model_folders":
+                outfile = base_feat_dir / f"{safe_feat}_all_components_sorted_by_{sort_by}.png"
+            else:
+                outfile = base_feat_dir / f"{safe_feat}_all_models_sorted_by_{sort_by}.png"
+
+            plt.savefig(outfile, dpi=dpi, bbox_inches="tight", facecolor="white")
+            plt.close()
+            print(f"✓ {outfile}")
+
 def viz_component_pos_neg_boxplots(
     features_df,
     base_output_folder=Path('./'),
@@ -2836,7 +3201,7 @@ def main():
     result_root = Path(output_cfg.get("result_path"))
 
     data_root = data_root / "separated_components" if comp_version == "separated" else data_root / "reversed_separated_components"
-    features_path = data_root / "lime_components" / "audiolime_component_features.json"
+    features_path = data_root / "audiolime_component_features.json"
 
     result_root = result_root / "separated_components" if comp_version == "separated" else result_root / "reversed_separated_components"
 
@@ -2881,37 +3246,73 @@ def main():
 
     if explanations_path:
         explanations_path = Path(explanations_path) / "explanations.json"
-        # plot_audiolime_predictions_influence_features(
-        #     features_df, Path(explanations_path), output_root
-        # )
+        plot_audiolime_predictions_influence_features(
+            features_df, Path(explanations_path), output_root
+        )
 
-        # plot_audiolime_3rows_multicolumn(
-        #     features_df=features_df,
-        #     lime_json_path=Path(explanations_path),
-        #     output_dir=output_root
-        # )
+        plot_audiolime_3rows_multicolumn(
+            features_df=features_df,
+            lime_json_path=Path(explanations_path),
+            output_dir=output_root
+        )
 
-        # plot_feature_correlation_r_heatmaps(
-        #     features_df=features_df,
-        #     lime_json_path=Path(explanations_path),
-        #     comp_version=comp_version,
-        #     output_dir=output_root,
-        # )
+        plot_feature_correlation_r_heatmaps(
+            features_df=features_df,
+            lime_json_path=Path(explanations_path),
+            comp_version=comp_version,
+            output_dir=output_root,
+        )
         
-        # plot_feature_comparison_table(
-        #     features_df=features_df,
-        #     lime_json_path=Path(explanations_path),
-        #     comp_version=comp_version,
-        #     output_dir=output_root,
-        # )
+        plot_feature_comparison_table(
+            features_df=features_df,
+            lime_json_path=Path(explanations_path),
+            comp_version=comp_version,
+            output_dir=output_root,
+        )
 
-        # plot_feature_comparison_per_sample_for_all(
-        #     features_df=features_df,
-        #     lime_json_path=Path(explanations_path),
-        #     comp_version=comp_version,
-        #     output_dir=output_root,
-        #     # models=None
-        # )
+        plot_feature_comparison_per_sample_for_all(
+            features_df=features_df,
+            lime_json_path=Path(explanations_path),
+            comp_version=comp_version,
+            output_dir=output_root,
+            # models=None
+        )
+
+        plot_audiolime_3rows_multicolumn_flexible(
+            features_df=features_df,
+            lime_json_path=Path(explanations_path),
+            output_dir=output_root,
+            layout_mode="model_folders",
+            sort_by="prediction",
+            ascending=True,
+        )
+
+        plot_audiolime_3rows_multicolumn_flexible(
+            features_df=features_df,
+            lime_json_path=Path(explanations_path),
+            output_dir=output_root,
+            layout_mode="model_folders",
+            sort_by="influence",
+            ascending=True,
+        )
+
+        plot_audiolime_3rows_multicolumn_flexible(
+            features_df=features_df,
+            lime_json_path=Path(explanations_path),
+            output_dir=output_root,
+            layout_mode="component_folders",
+            sort_by="prediction",
+            ascending=True,
+        )
+
+        plot_audiolime_3rows_multicolumn_flexible(
+            features_df=features_df,
+            lime_json_path=Path(explanations_path),
+            output_dir=output_root,
+            layout_mode="component_folders",
+            sort_by="influence",
+            ascending=True,
+        )
 
 if __name__ == "__main__":
     main()
