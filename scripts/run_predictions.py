@@ -137,13 +137,13 @@ def main():
         else:
             print("❌ Unsupported remote detector type. Only 'sonics' is supported for remote API.")
         print("✅ Remote API ready\n")
-    
+
     try:
         run_predictions(
             predictor=predictor,
             dataset_path=dataset_path,
             explanations_path=str(explanations_path),
-            sample_rate = dataset_cfg.get('sample_rate', 44100),
+            sample_rate = dataset_cfg.get('sample_rate', 16000),
             threshold=0.5,
             duration = dataset_cfg.get('duration', 120.0)
         )

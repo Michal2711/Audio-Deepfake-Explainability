@@ -144,13 +144,12 @@ class RemoteSonnics(AudioDetector):
         
         raise RuntimeError(f"Failed to get prediction after {self.max_retries} attempts")
     
-    def predict_from_file(self, audio_path: Union[str, Path], duration: float) -> float:
+    def predict_from_file(self, audio_path: Union[str, Path]) -> float:
         """
         Predict directly from file (uses API without conversion).
         BEST for remote - uses exactly the same pipeline as training.
 
         :param audio_path: Path to audio file
-        :param duration: Duration of the audio clip to predict
         :return: Fake probability (0-1)
         """
         
