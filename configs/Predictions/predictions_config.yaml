@@ -2,14 +2,14 @@
 
 # Dataset configuration
 dataset:
-  dataset_path: "Data/FakeRealMusicOriginalNormalized/minus23/reverb_room"
-  sample_rate: 44100
+  dataset_path: "Data/FakeRealMusicOriginal"
+  sample_rate: 16000
   duration: 120.0
   
 # Model configuration
 model:
-  local: true  # true = local model, false = remote API
-  detector_type: "artifactnet"  # Options: "sonics" or "artifactnet"
+  local: false  # true = local model, false = remote API
+  detector_type: "sonics"  # Options: "sonics" or "artifactnet"
   # detector_type: "sonics"  # Options: "sonics" or "artifactnet"
 
   # Local model
@@ -29,5 +29,5 @@ model:
   
 # Output configuration
 output:
-  result_path: "results/Predictions/FakeRealMusicOriginalNormalized/minus23/reverb_room/"
-  experiment_name: "ArtifactNet_predictions_v94"
+  result_path: "results/Predictions/FakeRealMusicOriginal"
+  experiment_name: "SONICS_TEST_API"

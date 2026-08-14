@@ -2,7 +2,8 @@
 
 data:
   # predictions_path: "results/Predictions/FakeRealMusicOriginal/Sonics_predictions_SpecTTTra-α-120s/full_track/predictions.json"  # ścieżka do pliku predictions.json
-  predictions_path: "results/Predictions/FakeRealMusicOriginalNormalized/minus23/reverb_room/ArtifactNet_predictions_v94/full_track/predictions.json"  # ścieżka do pliku predictions.json
+  # predictions_path: "results/Predictions/FakeRealMusicOriginal/SONICS_Predictions/full_track/predictions.json"  # ścieżka do pliku predictions.json
+  predictions_path: "results/Predictions/FakeRealMusicOriginal/SONICS_TEST_Median_4s/full_track/predictions.json"  # ścieżka do pliku predictions.json
   
 visualizations:
   models:
@@ -20,4 +21,4 @@ visualizations:
     UDIO: "#9467bd"
   
 output:
-  result_path: "results/Predictions/FakeRealMusicOriginalNormalized/minus23/reverb_room/ArtifactNet_predictions_v94/full_track/predictions_visualizations"  # katalog wyjściowy
+  result_path: "results/Predictions/FakeRealMusicOriginal/SONICS_TEST_Median_4s/full_track/predictions_visualizations"  # katalog wyjściowy

@@ -29,10 +29,10 @@ lime:
   num_samples_lime: 500 # Number of samples for LIME (500-1000 for better quality)
   models_to_explain:
     - UDIO
-    - SUNO
-    - SUNO_PRO
-    - REAL
-    - ElevenLabs
+    # - SUNO
+    # - SUNO_PRO
+    # - REAL
+    # - ElevenLabs
   ids_to_explain:
     - 0
     - 1
@@ -45,10 +45,13 @@ lime:
     - 8
     - 9
 
+spectrogram:
+  sr: 16000  # Sample rate for audio processing
+
 # Output configuration
 output:
   result_path: "results/AudioLIME/FakeRealMusicOriginal"
-  experiment_name: "NEW_STRUCTURE_SONICS_LIME_EXPLANATIONS"
+  experiment_name: "SONICS_LIME_Experiment"
   
 # Visualization configuration
 visualization:

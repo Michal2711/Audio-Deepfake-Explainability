@@ -2,17 +2,24 @@
 dataset:
   base_path: "Data/FakeRealMusicOriginal/"
   models_to_process:
-    - UDIO
-    - SUNO
-    - SUNO_PRO
-    - ElevenLabs
+    # - UDIO
+    # - SUNO
+    # - SUNO_PRO
+    # - ElevenLabs
     - REAL
   max_samples_per_model: 10
 
 model:
   local: false
+  detector_type: "sonics"  # "sonics" or "artifactnet"
+
+  # Local model
   local_model: "awsaf49/sonics-spectttra-alpha-120s"
   device: "cuda"
+  model_path: "saved_models/artifactnet/artifactnet_v94_full.onnx"
+
+
+  # Remote model
   remote_space: "awsaf49/sonics-fake-song-detection"
   remote_model_type: "SpecTTTra-α" # SpecTTTra-γ: Optimized for speed
                                   # SpecTTTra-β: Balanced performance
@@ -26,10 +33,10 @@ model:
 
 bands:
   # Choices of bands preset and attenuation parameters
-  preset: "default"   # default | detailed_voice | high_resolution
+  preset: "test"   # default | detailed_voice | high_resolution | sonics_bands | artifactnet_bands
 
   # Leaving some energy in the band (0.0 = mute; 1.0 = no change)
-  attenuation: 0.75
+  attenuation: 0.25
 
   # Transition definition (edge smoothing)
   transition:
@@ -48,30 +55,68 @@ bands:
       - [800, 2000]       # mid
       - [2000, 4000]      # high-mid / presence
       - [4000, 8000]      # brilliance
-    detailed_voice:
-      - [20, 60]
-      - [60, 250]
-      - [250, 500]
-      - [500, 2000]
-      - [2000, 4000]
-      - [4000, 6000]
-      - [6000, 12000]
-      - [12000, 21000]
-    high_resolution:
+    sonics_bands_detailed:
       - [20, 60]
       - [60, 100]
-      - [100, 250]
+      - [100, 175]
+      - [175, 250]
       - [250, 500]
       - [500, 800]
       - [800, 1400]
       - [1400, 2000]
-      - [2000, 4000]
-      - [4000, 5000]
-      - [5000, 6000]
+      - [2000, 3000]
+      - [3000, 4000]
+      - [4000, 6000]
       - [6000, 8000]
+    sonics_bands_regular:
+      - [20, 250]
+      - [250, 800]
+      - [800, 2000]
+      - [2000, 4000]
+      - [4000, 6000]
+      - [6000, 8000]
+    sonics_bands_wide:
+      - [20, 800]
+      - [800, 4000]
+      - [4000, 8000]
+    artifactnet_bands_detailed:
+      - [20, 60]
+      - [60, 100]
+      - [100, 175]
+      - [175, 250]
+      - [250, 500]
+      - [500, 800]
+      - [800, 1400]
+      - [1400, 2000]
+      - [2000, 3000]
+      - [3000, 4000]
+      - [4000, 6000]
+      - [6000, 8000]
+      - [8000, 11000]
+      - [11000, 14000]
+      - [14000, 17000]
+      - [17000, 22050]
+    artifactnet_bands_regular:
+      - [20, 250]
+      - [250, 800]
+      - [800, 2000]
+      - [2000, 4000]
+      - [4000, 6000]
+      - [6000, 8000]
+      - [8000, 14000]
+      - [14000, 22050]
+    artifactnet_bands_wide:
+      - [20, 800]
+      - [800, 4000]
+      - [4000, 8000]
+      - [8000, 22050]
+    test:
+      - [20, 4000]
+      - [4000, 8000]
+    
 
 spectrogram:
-  sr: 16000
+  sr: 44100
   duration: 120
   n_fft: 2048
   hop_length: 512
@@ -95,8 +140,8 @@ explainability:
   lufs: -14
 
 output:
-  result_path: "results/FBP/FakeRealMusicOriginal/"
-  experiment_name: "FBP_default_preset_rel_stft_att_0.75_mixture_normalized_rms"
+  result_path: "results/FBP/FakeRealMusicOriginal/TEST/sonics/"
+  experiment_name: "FBP_sonics_bands_regular_att0.25_mixture_normalized_rms"
 
 # Checkpoint
 checkpoint:

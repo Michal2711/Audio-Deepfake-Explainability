@@ -1,14 +1,14 @@
 # configs/AudioLIME_configs/lime_features_vis.yaml
 
 data:
-  features_path: "results/AudioLIME/FakeRealMusicOriginal/AudioLIME_500_samples_full_track/lime_features/"
+  features_path: "results/AudioLIME/FakeRealMusicOriginal/ArtifactNet_LIME_Experiment/lime_features/"
   mix_features_path: "results/Features/FakeRealMusicOriginal/Features_all_models_samples_without_segments/full_track/features.json"
 
 explanations_data:
-  explanations_path: "results/AudioLIME/FakeRealMusicOriginal/AudioLIME_500_samples_full_track/full_track/"
+  explanations_path: "results/AudioLIME/FakeRealMusicOriginal/ArtifactNet_LIME_Experiment/full_track/"
 
 output:
-  result_path: "results/AudioLIME/FakeRealMusicOriginal/AudioLIME_500_samples_full_track/lime_features/"
+  result_path: "results/AudioLIME/FakeRealMusicOriginal/ArtifactNet_LIME_Experiment/lime_features/"
 
 
 lime_comp_features:

@@ -32,7 +32,7 @@ model:
 
 # Spectrogram parameters
 spectrogram:
-  sr: 44100
+  sr: 16000
   duration: 120
   n_fft: 2048
   hop_length: 512
@@ -56,11 +56,18 @@ explainability:
   
   # Occlusion parameters
   occlusion:
-    patch_time_frames: 512
-    stride_time_frames: 512
+    patch_time_frames: 128
+    stride_time_frames: 128
 
     patch_freq_percent: 100.0
     stride_freq_percent: 20.0
+
+    frequency_ranges_hz:
+      - [0, 8000]  # Full range
+      # - [250, 500]
+      # - [500, 800]
+      # - [2000, 3000]
+      # - [3000, 4000]
 
     # patch_time_frames: 2048
     # patch_size: [2048, 128]   # [time_frames, freq_bins] [2048, 128] = 23.22s, 128 bins
@@ -80,9 +87,9 @@ explainability:
 
 # Output configuration
 output:
-  result_path: "results/SpectrogramExplainability/FakeRealMusicOriginal/Occlusion"
-  experiment_name: "STFT_Occlusion_512_100pct"
-  
+  result_path: "results/SpectrogramExplainability/FakeRealMusicOriginal/Occlusion/Sonics/"
+  experiment_name: "STFT_Occlusion_8kHz_5s"
+
 # Checkpoint
 checkpoint:
   enabled: true
