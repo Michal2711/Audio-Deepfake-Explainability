@@ -77,11 +77,14 @@ def main():
     args = ap.parse_args()
 
     config = load_yaml(Path(args.config))
-    
+
     dataset_cfg = config.get('dataset', {})
     model_cfg = config.get('model', {})
     spectrogram_cfg = config.get('spectrogram', {})
-    occlusion_cfg = config.get('occlusion', {})
+    explainability_cfg = config.get('explainability', {})
+    rise_cfg = explainability_cfg.get('rise', {})
+    occlusion_cfg = explainability_cfg.get('occlusion', {})
+    visualization_cfg = explainability_cfg.get('visualization', {})
     output_cfg = config.get('output', {})
     checkpoint_cfg = config.get('checkpoint', {})
     
@@ -155,12 +158,11 @@ def main():
         
         print("✅ Remote API ready\n")
     
-    explainability_cfg = config.get('explainability', {})
+    # explainability_cfg = config.get('explainability', {})
     method = explainability_cfg.get('method', 'rise')
-    visualization_cfg = explainability_cfg.get('visualization', {})
+    # visualization_cfg = explainability_cfg.get('visualization', {})
     
     if method == 'rise':
-        rise_cfg = explainability_cfg.get('rise', {})
         explainer = SpectrogramExplainability(
             predictor=predictor,
             sr=spectrogram_cfg.get('sr', 44100),
@@ -181,7 +183,6 @@ def main():
             abs_threshold=visualization_cfg.get('abs_threshold', None)
         )
     else:  # occlusion
-        occlusion_cfg = explainability_cfg.get('occlusion', {})
         explainer = SpectrogramExplainability(
             predictor=predictor,
             sr=spectrogram_cfg.get('sr', 44100),
@@ -200,13 +201,12 @@ def main():
             stride_time_frames=occlusion_cfg.get('stride_time_frames', 2048),
             patch_freq_percent=occlusion_cfg.get('patch_freq_percent', 25.0),
             stride_freq_percent=occlusion_cfg.get('stride_freq_percent', 25.0),
-            # patch_size=tuple(occlusion_cfg.get('patch_size', [32, 32])),
-            # stride=tuple(occlusion_cfg.get('stride', [16, 16])),
+            frequency_ranges_hz=occlusion_cfg.get('frequency_ranges_hz', None),
             checkpoint_dir=checkpoint_dir,
             highlight_percent=visualization_cfg.get('highlight_percent', 20.0),
             abs_threshold=visualization_cfg.get('abs_threshold', None)
         )
-    
+        
     try:
 
         baseline_threshold = explainability_cfg.get('baseline_threshold', 0.3)
@@ -246,7 +246,13 @@ def main():
     print(f"💾 Configuration: {config_path}")
     print(f"🗺️  Saliency maps: {output_dir / 'saliency_maps'}")
     print(f"📈 Aggregate visualizations: {viz_dir}")
-    print(f"📄 Results CSV: {list(output_dir.glob('spectrogram_results_*.csv'))[-1]}")
+    aggregate_csvs = sorted(output_dir.glob("spectrogram_results_*.csv"))
+    window_csvs = sorted(output_dir.glob("spectrogram_window_results_*.csv"))
+
+    if aggregate_csvs:
+        print(f"📄 Aggregate results CSV: {aggregate_csvs[-1]}")
+    if window_csvs:
+        print(f"🪟 Window results CSV: {window_csvs[-1]}")
     print("=" * 70 + "\n")
 
 

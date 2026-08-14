@@ -307,6 +307,7 @@ class SpectrogramExplainability:
         stride_time_frames: int = 2048,
         patch_freq_percent: float = 25.0,
         stride_freq_percent: float = 25.0,
+        frequency_ranges_hz: Optional[list[list[float]]] = None,
         n_masks: int = 500,
         mask_probability: float = 0.5,
         checkpoint_dir: Optional[str | Path] = None,
@@ -336,6 +337,7 @@ class SpectrogramExplainability:
         self.patch_freq_percent = patch_freq_percent
         self.stride_freq_percent = stride_freq_percent
         self.use_original_audio = use_original_audio
+        self.frequency_ranges_hz = frequency_ranges_hz
         
         # RISE params
         self.n_masks = n_masks
@@ -410,6 +412,46 @@ class SpectrogramExplainability:
             )
         return y_rec
 
+    def _get_frequency_bin_ranges(self, n_freq: int) -> list[tuple[int, int, float, float]]:
+        if self.spec_type == "mel":
+            hz_bins = librosa.mel_frequencies(
+                n_mels=n_freq,
+                fmin=0,
+                fmax=self.fmax
+            )
+        else:
+            hz_bins = librosa.fft_frequencies(sr=self.sr, n_fft=self.n_fft)
+
+        ranges = []
+        for hz_start, hz_end in self.frequency_ranges_hz or []:
+            if hz_start >= hz_end:
+                continue
+
+            f_start = int(np.searchsorted(hz_bins, hz_start, side="left"))
+            f_end = int(np.searchsorted(hz_bins, hz_end, side="left"))
+
+            f_start = max(0, min(f_start, n_freq - 1))
+            f_end = max(f_start + 1, min(f_end, n_freq))
+
+            real_hz_start = float(hz_bins[f_start])
+            real_hz_end = float(hz_bins[f_end - 1])
+
+            ranges.append((f_start, f_end, float(hz_start), float(hz_end), real_hz_start, real_hz_end))
+
+        return ranges
+
+    def _match_len(self, x: np.ndarray, ref: np.ndarray) -> np.ndarray:
+        if len(x) > len(ref): return x[:len(ref)]
+        if len(x) < len(ref): return np.pad(x, (0, len(ref) - len(x)))
+        return x
+
+    def match_rms(self, ref: np.ndarray, x: np.ndarray, eps: float = 1e-8) -> np.ndarray:
+        r_ref = float(np.sqrt(np.mean(ref**2) + eps))
+        r_x = float(np.sqrt(np.mean(x**2) + eps))
+        if r_x < eps:
+            return x
+        return x * (r_ref / r_x)
+
     def _save_windows_for_group(
         self,
         y: np.ndarray,
@@ -453,6 +495,8 @@ class SpectrogramExplainability:
             t_end = p["t_end"]
             f_start = p["f_start"]
             f_end = p["f_end"]
+            freq_hz_start = p["freq_hz_start"]
+            freq_hz_end = p["freq_hz_end"]
             importance = float(p["importance"])
             abs_importance = float(abs(importance))
 
@@ -501,6 +545,8 @@ class SpectrogramExplainability:
                 "f_end": int(f_end),
                 "start_time_sec": float(t_start * self.hop_length / self.sr),
                 "end_time_sec": float(t_end * self.hop_length / self.sr),
+                "freq_hz_start": float(freq_hz_start),
+                "freq_hz_end": float(freq_hz_end),
                 "importance": importance,
                 "abs_importance": abs_importance,
                 "type": importance_type
@@ -596,128 +642,223 @@ class SpectrogramExplainability:
     ) -> OcclusionResult:
         """
         Generate occlusion-based saliency map for audio spectrogram.
+
+        Supports two frequency modes:
+        1) full frequency grid based on patch_freq_percent / stride_freq_percent
+        2) explicit frequency ranges in Hz from self.frequency_ranges_hz
         """
-        
+
         y, _ = librosa.load(audio_path, sr=self.sr, duration=self.duration, mono=True)
 
         S, S_db = self._compute_spectrogram(y)
 
-        baseline_pred = self._predict_fn(y, self.sr)
+        y_recon = self._match_len(self._invert_spectrogram(S), y)
+        baseline_pred = self._predict_fn(y_recon, self.sr)
+        # baseline_pred = self._predict_fn(y, self.sr)
+
         if verbose:
-            print(f"    Baseline prediction: {baseline_pred:.4f}")
-        
+            print(f" Baseline prediction: {baseline_pred:.4f}")
+
         if baseline_pred < baseline_threshold:
             if verbose:
-                print(f"    ⏭️  Baseline too low ({baseline_pred:.4f}), skipping...")
+                print(f" ⏭️ Baseline too low ({baseline_pred:.4f}), skipping...")
             return OcclusionResult(
-                    importance_map=None, 
-                    spectrogram_db=S_db, 
-                    baseline_pred=baseline_pred, 
-                    patch_importances=None, 
-                    y=y, 
-                    S=S
-                )
-        
-        n_freq, n_time = S.shape
-        importance_map = np.zeros((n_freq, n_time))
-        count_map = np.zeros((n_freq, n_time))
-
-        t_patch = self.patch_time_frames
-        t_stride = self.stride_time_frames
-
-        patch_freq = int(round(self.patch_freq_percent / 100.0 * n_freq))
-        stride_freq = int(round(self.stride_freq_percent / 100.0 * n_freq))
-        patch_freq = max(1, patch_freq)
-        stride_freq = max(1, stride_freq)   
-        
-        t_patches = max(1, (n_time - t_patch) // t_stride + 1)
-        f_patches = max(1, (n_freq - patch_freq) // stride_freq + 1)
-        total_patches = t_patches * f_patches
-        
-        if verbose:
-            print(
-                f"    Processing {total_patches} patches "
-                f"(t_patch={t_patch}, t_stride={t_stride}, "
-                f"f_patch≈{patch_freq} bins ({self.patch_freq_percent:.1f}%), "
-                f"f_stride≈{stride_freq} bins ({self.stride_freq_percent:.1f}%))..."
+                importance_map=None,
+                spectrogram_db=S_db,
+                baseline_pred=baseline_pred,
+                patch_importances=None,
+                y=y,
+                S=S
             )
-        
-        patch_positions: list[tuple[int, int]] = []
-        for t_start in range(0, max(1, n_time - t_patch + 1), t_stride):
-            for f_start in range(0, max(1, n_freq - patch_freq + 1), stride_freq):
-                patch_positions.append((t_start, f_start))
+
+        n_freq, n_time = S.shape
+        importance_map = np.zeros((n_freq, n_time), dtype=np.float32)
+        count_map = np.zeros((n_freq, n_time), dtype=np.float32)
+
+        t_patch = max(1, int(self.patch_time_frames))
+        t_stride = max(1, int(self.stride_time_frames))
+
+        patch_positions: list[dict] = []
+
+        # -----------------------------------
+        # Time positions
+        # -----------------------------------
+        time_starts = list(range(0, max(1, n_time - t_patch + 1), t_stride))
+        if not time_starts:
+            time_starts = [0]
+
+        # Optional: ensure last window reaches the end if stride does not align perfectly
+        last_possible_t = max(0, n_time - t_patch)
+        if time_starts[-1] != last_possible_t:
+            time_starts.append(last_possible_t)
+
+        # -----------------------------------
+        # Frequency positions
+        # -----------------------------------
+        if getattr(self, "frequency_ranges_hz", None):
+            freq_ranges = self._get_frequency_bin_ranges(n_freq)
+
+            if verbose:
+                print(f" Using configured frequency ranges: {self.frequency_ranges_hz}")
+                print(f" Resolved to {len(freq_ranges)} bin ranges")
+
+            for t_start in time_starts:
+                t_end = min(t_start + t_patch, n_time)
+
+                for f_start, f_end, hz_start_req, hz_end_req, hz_start_real, hz_end_real in freq_ranges:
+                    patch_positions.append({
+                        "t_start": int(t_start),
+                        "t_end": int(t_end),
+                        "f_start": int(f_start),
+                        "f_end": int(f_end),
+                        "freq_hz_start": float(hz_start_req),
+                        "freq_hz_end": float(hz_end_req),
+                        "freq_hz_start_bin": float(hz_start_real),
+                        "freq_hz_end_bin": float(hz_end_real),
+                        "freq_range_source": "config"
+                    })
+
+            total_patches = len(patch_positions)
+
+            if verbose:
+                print(
+                    f" Processing {total_patches} patches "
+                    f"(t_patch={t_patch}, t_stride={t_stride}, "
+                    f"freq_ranges={len(freq_ranges)})..."
+                )
+
+        else:
+            patch_freq = int(round(self.patch_freq_percent / 100.0 * n_freq))
+            stride_freq = int(round(self.stride_freq_percent / 100.0 * n_freq))
+            patch_freq = max(1, patch_freq)
+            stride_freq = max(1, stride_freq)
+
+            freq_starts = list(range(0, max(1, n_freq - patch_freq + 1), stride_freq))
+            if not freq_starts:
+                freq_starts = [0]
+
+            last_possible_f = max(0, n_freq - patch_freq)
+            if freq_starts[-1] != last_possible_f:
+                freq_starts.append(last_possible_f)
+
+            for t_start in time_starts:
+                t_end = min(t_start + t_patch, n_time)
+
+                for f_start in freq_starts:
+                    f_end = min(f_start + patch_freq, n_freq)
+                    patch_positions.append({
+                        "t_start": int(t_start),
+                        "t_end": int(t_end),
+                        "f_start": int(f_start),
+                        "f_end": int(f_end),
+                        "freq_hz_start": None,
+                        "freq_hz_end": None,
+                        "freq_hz_start_bin": None,
+                        "freq_hz_end_bin": None,
+                        "freq_range_source": "grid"
+                    })
+
+            total_patches = len(patch_positions)
+
+            if verbose:
+                print(
+                    f" Processing {total_patches} patches "
+                    f"(t_patch={t_patch}, t_stride={t_stride}, "
+                    f"f_patch≈{patch_freq} bins ({self.patch_freq_percent:.1f}%), "
+                    f"f_stride≈{stride_freq} bins ({self.stride_freq_percent:.1f}%))..."
+                )
 
         pbar = tqdm(
             patch_positions,
-            desc=f"    {Path(audio_path).stem[:20]}",
+            desc=f" {Path(audio_path).stem[:20]}",
             unit="patch",
             ncols=120,
             disable=not verbose,
             bar_format='{desc}: {percentage:3.0f}%|{bar}| {n_fmt}/{total_fmt} '
                     '[{elapsed}<{remaining}, {rate_fmt}] {postfix}',
         )
-        
+
         importance_values: list[float] = []
         patch_importances: list[dict] = []
 
         S_occluded = S.copy()
+        file_name = Path(audio_path).stem
 
-        for t_start, f_start in pbar:
-            
-            t_end = min(t_start + t_patch, n_time)
-            f_end = min(f_start + patch_freq, n_freq)
-            
+        for patch_idx, patch in enumerate(pbar):
+            t_start = patch["t_start"]
+            t_end = patch["t_end"]
+            f_start = patch["f_start"]
+            f_end = patch["f_end"]
+            freq_hz_start = patch["freq_hz_start"]
+            freq_hz_end = patch["freq_hz_end"]
+
             original_patch = S_occluded[f_start:f_end, t_start:t_end].copy()
             S_occluded[f_start:f_end, t_start:t_end] = occlusion_value
-            
+
             y_occluded = self._invert_spectrogram(S_occluded)
-            
+
             S_occluded[f_start:f_end, t_start:t_end] = original_patch
 
             if len(y_occluded) > len(y):
                 y_occluded = y_occluded[:len(y)]
             elif len(y_occluded) < len(y):
                 y_occluded = np.pad(y_occluded, (0, len(y) - len(y_occluded)))
-            
+
+            y_occluded = self.match_rms(y_recon, y_occluded)
+
             occluded_pred = self._predict_fn(y_occluded, self.sr)
-            
-            importance = baseline_pred - occluded_pred
+            importance = float(baseline_pred - occluded_pred)
             importance_values.append(importance)
 
             patch_importances.append({
+                "patch_idx": int(patch_idx),
+                "file_name": file_name,
+                "file_path": str(audio_path),
                 "t_start": int(t_start),
                 "t_end": int(t_end),
                 "f_start": int(f_start),
                 "f_end": int(f_end),
+                "t_start_sec": float(t_start * self.hop_length / self.sr),
+                "t_end_sec": float(t_end * self.hop_length / self.sr),
+                "freq_hz_start": float(freq_hz_start),
+                "freq_hz_end": float(freq_hz_end),
+                "freq_range_source": patch.get("freq_range_source"),
+                "baseline_pred": float(baseline_pred),
+                "occluded_pred": float(occluded_pred),
                 "importance": importance
             })
-            
+
             importance_map[f_start:f_end, t_start:t_end] += importance
-            count_map[f_start:f_end, t_start:t_end] += 1
-            
+            count_map[f_start:f_end, t_start:t_end] += 1.0
+
             if len(importance_values) > 0:
-                mean_imp = np.mean(importance_values[-10:])
+                mean_imp = float(np.mean(importance_values[-10:]))
                 pbar.set_postfix({
-                    'imp': f'{importance:+.3f}',
-                    'avg': f'{mean_imp:+.3f}'
+                    "imp": f"{importance:+.3f}",
+                    "avg": f"{mean_imp:+.3f}"
                 })
-    
+
         pbar.close()
-        
+
         importance_map = importance_map / (count_map + 1e-8)
-        
+
         if verbose:
-            print(f"    ✅ Completed | Mean importance: {importance_map.mean():.4f}, "
-                f"Max: {importance_map.max():.4f}")
-        
-        return OcclusionResult(
-                importance_map=importance_map, 
-                spectrogram_db=S_db, 
-                baseline_pred=baseline_pred, 
-                patch_importances=patch_importances, 
-                y=y, 
-                S=S
+            covered = int(np.sum(count_map > 0))
+            total_cells = int(count_map.size)
+            print(
+                f" ✅ Completed | Mean importance: {importance_map.mean():.4f}, "
+                f"Max: {importance_map.max():.4f}, "
+                f"Covered cells: {covered}/{total_cells} ({100.0 * covered / total_cells:.1f}%)"
             )
+
+        return OcclusionResult(
+            importance_map=importance_map,
+            spectrogram_db=S_db,
+            baseline_pred=baseline_pred,
+            patch_importances=patch_importances,
+            y=y,
+            S=S
+        )
 
     @timed("Computing RISE map")
     def _compute_rise_map(
@@ -814,24 +955,24 @@ class SpectrogramExplainability:
     ) -> Optional[Dict[str, Any]]:
         """
         Process single audio file.
-        
+
         :param audio_path: Path to audio file
         :param output_dir: Output directory for visualizations
         :param baseline_threshold: Minimum baseline prediction to process
-        :return: Dictionary with results or None if skipped
+        :return: Dictionary with aggregate results + per-window results
         """
-        
+
         if self.profiler:
             self.profiler.reset_sample()
 
         file_name = Path(audio_path).stem
-        
+
         if self.checkpoint:
             processed = self.checkpoint.load_processed_files()
             if str(audio_path) in processed:
-                print(f"    ⏭️  Already processed, skipping...")
+                print(f" ⏭️ Already processed, skipping...")
                 return None
-        
+
         if self.method == "rise":
             result = self._compute_rise_map(
                 audio_path=audio_path,
@@ -844,12 +985,12 @@ class SpectrogramExplainability:
                 baseline_threshold=baseline_threshold,
                 verbose=True
             )
-        
+
         if result.importance_map is None:
             if self.checkpoint:
                 self.checkpoint.mark_as_processed(str(audio_path))
             return None
-        
+
         if folder_name:
             model_output_dir = output_dir / folder_name
             model_output_dir.mkdir(parents=True, exist_ok=True)
@@ -861,7 +1002,7 @@ class SpectrogramExplainability:
 
         output_path = track_output_dir / f"saliency_{file_name}.png"
         method_name = "RISE" if self.method == "rise" else "Occlusion"
-        
+
         visualize_spectrogram_saliency(
             importance_map=result.importance_map,
             spectrogram_db=result.spectrogram_db,
@@ -873,7 +1014,9 @@ class SpectrogramExplainability:
             spec_type=self.spec_type
         )
 
-        if result.importance_map is not None and self.method == 'occlusion':
+        window_results = []
+
+        if result.importance_map is not None and self.method == "occlusion":
             if result.y is not None and result.S is not None:
                 y = result.y
                 S = result.S
@@ -892,27 +1035,35 @@ class SpectrogramExplainability:
                 save_dir=windows_dir,
                 file_name=file_name,
             )
-        else:
-            pass
+
+            for patch in (result.patch_importances or []):
+                patch_row = dict(patch)
+                patch_row["file_path"] = str(audio_path)
+                patch_row["file_name"] = file_name
+                patch_row["folder"] = folder_name
+                patch_row["method"] = self.method
+                window_results.append(patch_row)
 
         if self.checkpoint:
             self.checkpoint.mark_as_processed(str(audio_path))
-        
+
         if self.profiler:
             self.profiler.print_sample_summary()
 
         return {
-            'file_path': str(audio_path),
-            'file_name': file_name,
-            'folder': folder_name,
-            'method': self.method,
-            'baseline_pred': float(result.baseline_pred),
-            'mean_importance': float(result.importance_map.mean()),
-            'max_importance': float(result.importance_map.max()),
-            'min_importance': float(result.importance_map.min()),
-            'std_importance': float(result.importance_map.std()),
-            'p90_importance': float(np.percentile(result.importance_map, 90)),
-            'p10_importance': float(np.percentile(result.importance_map, 10)),
+            "file_path": str(audio_path),
+            "file_name": file_name,
+            "folder": folder_name,
+            "method": self.method,
+            "baseline_pred": float(result.baseline_pred),
+            "mean_importance": float(result.importance_map.mean()),
+            "max_importance": float(result.importance_map.max()),
+            "min_importance": float(result.importance_map.min()),
+            "std_importance": float(result.importance_map.std()),
+            "p90_importance": float(np.percentile(result.importance_map, 90)),
+            "p10_importance": float(np.percentile(result.importance_map, 10)),
+            "num_windows": int(len(window_results)),
+            "window_results": window_results,
         }
 
     def run_experiment(
@@ -927,16 +1078,16 @@ class SpectrogramExplainability:
     ) -> pd.DataFrame:
         """
         Run spectrogram explainability experiment on dataset.
-        
+
         :param base_path: Base path to dataset
         :param output_dir: Output directory
         :param models_to_process: List of model folders to process (None = all)
         :param max_samples_per_model: Max samples per model folder
         :param baseline_threshold: Minimum prediction threshold
         :param resume: Resume from checkpoint
-        :return: DataFrame with results
+        :return: DataFrame with aggregate per-file results
         """
-        
+
         base_path = Path(base_path)
         output_dir = Path(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -947,105 +1098,139 @@ class SpectrogramExplainability:
 
         saliency_dir = output_dir / "saliency_maps"
         saliency_dir.mkdir(parents=True, exist_ok=True)
-        
+
         print("\n" + "=" * 70)
         print("🔬 Spectrogram Occlusion Explainability Experiment")
         print("=" * 70)
         print(f"📁 Dataset: {base_path}")
         print(f"📊 Output: {output_dir}")
-        print(f"🗺️  Saliency maps: {saliency_dir}")
+        print(f"🗺️ Saliency maps: {saliency_dir}")
         print(f"🔧 Method: {self.method.upper()}")
         print(f"💾 Checkpoint: {'Enabled' if self.checkpoint else 'Disabled'}")
         print("=" * 70 + "\n")
-        
-        tmp_file = output_dir / "spectrogram_results_progress.csv"
+
+        aggregate_tmp_file = output_dir / "spectrogram_results_progress.csv"
+        windows_tmp_file = output_dir / "spectrogram_window_results_progress.csv"
+
         prev_results = []
-        if os.path.exists(tmp_file):
-            prev_results = pd.read_csv(tmp_file).to_dict('records')
+        if resume and aggregate_tmp_file.exists():
+            prev_results = pd.read_csv(aggregate_tmp_file).to_dict("records")
+
+        prev_window_results = []
+        if resume and windows_tmp_file.exists():
+            prev_window_results = pd.read_csv(windows_tmp_file).to_dict("records")
 
         results = prev_results
-        
+        window_results_all = prev_window_results
+
         tmp_save_freq = 1
-        tmp_file = output_dir / "spectrogram_results_progress.csv"
-        
+
         try:
             for folder in sorted(base_path.iterdir()):
                 if not folder.is_dir():
                     continue
-                
+
                 if models_to_process and folder.name not in models_to_process:
                     continue
-                
+
                 print(f"\n📁 Processing folder: {folder.name}")
-                
+
                 audio_files = sorted(list(folder.glob("*.mp3")) + list(folder.glob("*.wav")))
-                
+
                 if max_samples_per_model:
                     audio_files = audio_files[:max_samples_per_model]
-                
-                print(f"   Found {len(audio_files)} files")
-                
+
+                print(f" Found {len(audio_files)} files")
+
                 for idx, audio_file in enumerate(audio_files, 1):
-                    print(f"\n  🎵 [{idx}/{len(audio_files)}] {audio_file.name}")
-                    
+                    print(f"\n 🎵 [{idx}/{len(audio_files)}] {audio_file.name}")
+
                     result = self.process_audio_file(
                         audio_path=str(audio_file),
                         output_dir=saliency_dir,
                         baseline_threshold=baseline_threshold,
                         folder_name=folder.name
                     )
-                    
-                    if result:
-                        results.append(result)
 
-                        if results_path:
-                            model_name = result['folder']
-                            file_key = result['file_name']
+                    if not result:
+                        continue
 
-                            wrapper = {
-                                model_name: {
-                                    file_key: result
-                                }
+                    window_rows = result.get("window_results", [])
+                    results.append(result)
+
+                    if window_rows:
+                        window_results_all.extend(window_rows)
+
+                    if results_path:
+                        model_name = result["folder"]
+                        file_key = result["file_name"]
+
+                        json_result = dict(result)
+                        # json_result["window_results_count"] = len(window_rows)
+
+                        wrapper = {
+                            model_name: {
+                                file_key: json_result
                             }
+                        }
 
-                            append_update_spectrogram_results(
-                                new_results=wrapper,
-                                results_path=results_path
-                            )
+                        append_update_spectrogram_results(
+                            new_results=wrapper,
+                            results_path=results_path
+                        )
 
-                        if len(results) % tmp_save_freq == 0:
-                            pd.DataFrame(results).to_csv(tmp_file, index=False)
-                            print(f"🔄 Auto-saved progress to {tmp_file}")
-        
+                    if len(results) % tmp_save_freq == 0:
+                        pd.DataFrame(results).to_csv(aggregate_tmp_file, index=False)
+
+                        if window_results_all:
+                            pd.DataFrame(window_results_all).to_csv(windows_tmp_file, index=False)
+                        else:
+                            pd.DataFrame().to_csv(windows_tmp_file, index=False)
+
+                        print(f"🔄 Auto-saved progress to {aggregate_tmp_file}")
+                        print(f"🔄 Auto-saved window progress to {windows_tmp_file}")
+
             if not results:
-                print("\n⚠️  No results to save!")
+                print("\n⚠️ No results to save!")
                 return pd.DataFrame()
-            
+
             df = pd.DataFrame(results)
-            
-            csv_path = output_dir / f"spectrogram_results_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv"
+            windows_df = pd.DataFrame(window_results_all)
+
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            csv_path = output_dir / f"spectrogram_results_{timestamp}.csv"
+            windows_csv_path = output_dir / f"spectrogram_window_results_{timestamp}.csv"
+
             df.to_csv(csv_path, index=False)
-            
+            windows_df.to_csv(windows_csv_path, index=False)
+
             print("\n" + "=" * 70)
             print("✅ Experiment completed!")
             print("=" * 70)
             print(f"📊 Processed files: {len(df)}")
-            print(f"📄 Results saved: {csv_path}")
-            print(f"🗺️  Saliency maps: {saliency_dir}")
+            print(f"📄 Aggregate results saved: {csv_path}")
+            print(f"🪟 Window-level results saved: {windows_csv_path}")
+            print(f"🗺️ Saliency maps: {saliency_dir}")
             print("=" * 70 + "\n")
 
             if self.profiler:
                 self.profiler.print_global_summary()
-            
+
             return df
-    
+
         except Exception as e:
             print(f"\n\n❌ Critical error: {type(e).__name__}: {e}")
             import traceback
             traceback.print_exc()
+
             if results:
-                pd.DataFrame(results).to_csv(tmp_file, index=False)
-                print(f"⚠️  Crash! Progress auto-saved to {tmp_file}")
+                pd.DataFrame(results).to_csv(aggregate_tmp_file, index=False)
+
+            if window_results_all:
+                pd.DataFrame(window_results_all).to_csv(windows_tmp_file, index=False)
+
+            print(f"⚠️ Crash! Progress auto-saved to {aggregate_tmp_file}")
+            print(f"⚠️ Crash! Window progress auto-saved to {windows_tmp_file}")
             raise
 
 def visualize_aggregate_results(
@@ -1053,84 +1238,170 @@ def visualize_aggregate_results(
     output_dir: str | Path
 ):
     """
-    Create aggregate visualizations from results.
-    
-    :param results_df: DataFrame with experiment results
+    Create aggregate visualizations from experiment results.
+
+    :param results_df: DataFrame with aggregate per-file experiment results
     :param output_dir: Output directory for visualizations
     """
-    
+
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    
+
     if results_df.empty:
-        print("⚠️  Empty results, skipping visualizations")
+        print("⚠️ Empty results, skipping visualizations")
         return
-    
+
+    required_cols = {"folder", "mean_importance", "max_importance", "baseline_pred"}
+    missing_cols = required_cols - set(results_df.columns)
+    if missing_cols:
+        print(f"⚠️ Missing required columns for aggregate visualization: {sorted(missing_cols)}")
+        return
+
     print("\n📊 Generating aggregate visualizations...")
-    
+
+    sns.set_theme(style="whitegrid", context="talk")
+
+    # --------------------------------------------------
     # 1. Mean importance per model
+    # --------------------------------------------------
     plt.figure(figsize=(12, 6))
-    sns.barplot(data=results_df, x='folder', y='mean_importance', errorbar='sd')
-    plt.title('Mean Importance per Model Generator', fontsize=14, fontweight='bold')
-    plt.xlabel('Model', fontsize=12)
-    plt.ylabel('Mean Importance (Δ Prediction)', fontsize=12)
-    plt.xticks(rotation=45, ha='right')
-    plt.grid(axis='y', alpha=0.3)
+    sns.barplot(
+        data=results_df,
+        x="folder",
+        y="mean_importance",
+        errorbar="sd"
+    )
+    plt.title("Mean Importance per Model Generator", fontsize=14, fontweight="bold")
+    plt.xlabel("Model", fontsize=12)
+    plt.ylabel("Mean Importance (Δ Prediction)", fontsize=12)
+    plt.xticks(rotation=45, ha="right")
+    plt.grid(axis="y", alpha=0.3)
     plt.tight_layout()
-    plt.savefig(output_dir / 'mean_importance_per_model.png', dpi=300)
+    plt.savefig(output_dir / "mean_importance_per_model.png", dpi=300, bbox_inches="tight")
     plt.close()
-    print("   ✅ mean_importance_per_model.png")
-    
+    print(" ✅ mean_importance_per_model.png")
+
+    # --------------------------------------------------
     # 2. Max importance per model
+    # --------------------------------------------------
     plt.figure(figsize=(12, 6))
-    sns.barplot(data=results_df, x='folder', y='max_importance', errorbar='sd')
-    plt.title('Max Importance per Model Generator', fontsize=14, fontweight='bold')
-    plt.xlabel('Model', fontsize=12)
-    plt.ylabel('Max Importance (Δ Prediction)', fontsize=12)
-    plt.xticks(rotation=45, ha='right')
-    plt.grid(axis='y', alpha=0.3)
+    sns.barplot(
+        data=results_df,
+        x="folder",
+        y="max_importance",
+        errorbar="sd"
+    )
+    plt.title("Max Importance per Model Generator", fontsize=14, fontweight="bold")
+    plt.xlabel("Model", fontsize=12)
+    plt.ylabel("Max Importance (Δ Prediction)", fontsize=12)
+    plt.xticks(rotation=45, ha="right")
+    plt.grid(axis="y", alpha=0.3)
     plt.tight_layout()
-    plt.savefig(output_dir / 'max_importance_per_model.png', dpi=300)
+    plt.savefig(output_dir / "max_importance_per_model.png", dpi=300, bbox_inches="tight")
     plt.close()
-    print("   ✅ max_importance_per_model.png")
-    
-    # 3. Distribution of importance
+    print(" ✅ max_importance_per_model.png")
+
+    # --------------------------------------------------
+    # 3. Distribution of mean importance
+    # --------------------------------------------------
     plt.figure(figsize=(14, 6))
-    sns.boxplot(data=results_df, x='folder', y='mean_importance')
-    plt.title('Distribution of Mean Importance', fontsize=14, fontweight='bold')
-    plt.xlabel('Model', fontsize=12)
-    plt.ylabel('Mean Importance', fontsize=12)
-    plt.xticks(rotation=45, ha='right')
-    plt.grid(axis='y', alpha=0.3)
+    sns.boxplot(
+        data=results_df,
+        x="folder",
+        y="mean_importance"
+    )
+    plt.title("Distribution of Mean Importance", fontsize=14, fontweight="bold")
+    plt.xlabel("Model", fontsize=12)
+    plt.ylabel("Mean Importance", fontsize=12)
+    plt.xticks(rotation=45, ha="right")
+    plt.grid(axis="y", alpha=0.3)
     plt.tight_layout()
-    plt.savefig(output_dir / 'importance_distribution.png', dpi=300)
+    plt.savefig(output_dir / "importance_distribution.png", dpi=300, bbox_inches="tight")
     plt.close()
-    print("   ✅ importance_distribution.png")
-    
+    print(" ✅ importance_distribution.png")
+
+    # --------------------------------------------------
     # 4. Correlation: baseline_pred vs mean_importance
+    # --------------------------------------------------
     plt.figure(figsize=(10, 6))
-    for folder in results_df['folder'].unique():
-        folder_df = results_df[results_df['folder'] == folder]
-        plt.scatter(folder_df['baseline_pred'], folder_df['mean_importance'], 
-                   label=folder, alpha=0.6, s=50)
-    plt.xlabel('Baseline Prediction (Fake Probability)', fontsize=12)
-    plt.ylabel('Mean Importance', fontsize=12)
-    plt.title('Baseline Prediction vs Mean Importance', fontsize=14, fontweight='bold')
-    plt.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
+    for folder in sorted(results_df["folder"].dropna().unique()):
+        folder_df = results_df[results_df["folder"] == folder]
+        plt.scatter(
+            folder_df["baseline_pred"],
+            folder_df["mean_importance"],
+            label=folder,
+            alpha=0.7,
+            s=60
+        )
+
+    plt.xlabel("Baseline Prediction (Fake Probability)", fontsize=12)
+    plt.ylabel("Mean Importance", fontsize=12)
+    plt.title("Baseline Prediction vs Mean Importance", fontsize=14, fontweight="bold")
+    plt.legend(bbox_to_anchor=(1.05, 1), loc="upper left")
     plt.grid(alpha=0.3)
     plt.tight_layout()
-    plt.savefig(output_dir / 'prediction_vs_importance.png', dpi=300)
+    plt.savefig(output_dir / "prediction_vs_importance.png", dpi=300, bbox_inches="tight")
     plt.close()
-    print("   ✅ prediction_vs_importance.png")
-    
-    # 5. Summary statistics table
-    summary = results_df.groupby('folder').agg({
-        'mean_importance': ['mean', 'std'],
-        'max_importance': ['mean', 'std'],
-        'baseline_pred': ['mean', 'std']
-    }).round(4)
-    
-    summary.to_csv(output_dir / 'summary_statistics.csv')
-    print("   ✅ summary_statistics.csv")
-    
+    print(" ✅ prediction_vs_importance.png")
+
+    # --------------------------------------------------
+    # 5. Optional: Std importance per model
+    # --------------------------------------------------
+    if "std_importance" in results_df.columns:
+        plt.figure(figsize=(12, 6))
+        sns.barplot(
+            data=results_df,
+            x="folder",
+            y="std_importance",
+            errorbar="sd"
+        )
+        plt.title("Std Importance per Model Generator", fontsize=14, fontweight="bold")
+        plt.xlabel("Model", fontsize=12)
+        plt.ylabel("Std Importance", fontsize=12)
+        plt.xticks(rotation=45, ha="right")
+        plt.grid(axis="y", alpha=0.3)
+        plt.tight_layout()
+        plt.savefig(output_dir / "std_importance_per_model.png", dpi=300, bbox_inches="tight")
+        plt.close()
+        print(" ✅ std_importance_per_model.png")
+
+    # --------------------------------------------------
+    # 6. Optional: Number of windows per file
+    # --------------------------------------------------
+    if "num_windows" in results_df.columns:
+        plt.figure(figsize=(12, 6))
+        sns.barplot(
+            data=results_df,
+            x="folder",
+            y="num_windows",
+            errorbar="sd"
+        )
+        plt.title("Number of Occlusion Windows per Model", fontsize=14, fontweight="bold")
+        plt.xlabel("Model", fontsize=12)
+        plt.ylabel("Number of windows", fontsize=12)
+        plt.xticks(rotation=45, ha="right")
+        plt.grid(axis="y", alpha=0.3)
+        plt.tight_layout()
+        plt.savefig(output_dir / "num_windows_per_model.png", dpi=300, bbox_inches="tight")
+        plt.close()
+        print(" ✅ num_windows_per_model.png")
+
+    # --------------------------------------------------
+    # 7. Summary statistics
+    # --------------------------------------------------
+    agg_dict = {
+        "mean_importance": ["mean", "std", "min", "max"],
+        "max_importance": ["mean", "std", "min", "max"],
+        "baseline_pred": ["mean", "std", "min", "max"],
+    }
+
+    optional_cols = ["min_importance", "std_importance", "p90_importance", "p10_importance", "num_windows"]
+    for col in optional_cols:
+        if col in results_df.columns:
+            agg_dict[col] = ["mean", "std", "min", "max"]
+
+    summary = results_df.groupby("folder").agg(agg_dict).round(4)
+    summary.to_csv(output_dir / "summary_statistics.csv")
+    print(" ✅ summary_statistics.csv")
+
     print(f"\n✅ Aggregate visualizations saved to: {output_dir}\n")
