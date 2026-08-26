@@ -19,6 +19,8 @@ Datasets/
 
 # Images
 *.png
+*.jpg
+*.jpeg
 *.txt
 *.csv
 

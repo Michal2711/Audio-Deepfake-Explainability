@@ -1,5 +1,57 @@
-data:
-  features_path: "results/SpectrogramExplainability/FakeRealMusicOriginal/Occlusion/STFT_Occlusion_1024_20pct/occlusion_features/occlusion_patches"
+# ============================================================
+#  Config for visualizing features of occlusion windows (occlusion_vis.py)
+#  Execution:  python occlusion_vis.py --config configs/occlusion_features_vis.yaml
+# ============================================================
 
-output: 
-  result_path: "results/SpectrogramExplainability/FakeRealMusicOriginal/Occlusion/STFT_Occlusion_1024_20pct/occlusion_features/"
+dataset:
+  # Path to the JSON file containing occlusion results (from occlusion.py)
+  json_path: "results/SpectrogramExplainability/FakeRealMusicOriginal/Occlusion/Sonics/STFT_Occlusion_Featured_8kHz_16s/spectrogram_results_occlusion.json"
+
+output:
+  # Base path for saving results (plots, tables, etc.)
+  result_path: "results/SpectrogramExplainability/FakeRealMusicOriginal/Occlusion/Sonics/STFT_Occlusion_Featured_8kHz_16s/features_visualizations"
+
+analysis:
+  # Analyze only windows with baseline prediction >= threshold (0.0 = all windows)
+  baseline_threshold: 0.0
+
+  # List of features to analyze (must be present in the occlusion results). If empty, all features will be used.
+  features:
+    # list of features for full frequency range (STFT)
+    - rms_mean
+    - rms_min
+    - rms_std
+    - centroid_mean
+    - bandwidth_mean
+    - rolloff85_mean
+    - rolloff99_mean
+    - flatness_mean
+    - flatness_min
+    - contrast_mean
+    - zcr_mean
+    - onset_mean
+    # list of features for 4 frequency bands (STFT)
+    # - energy_fraction
+    # - dynamics_floor
+    # - flatness
+
+  # Which plots to generate (in order). Options:
+  #   corr_heatmap        - heatmap rho (importance vs feature) per source
+  #   importance_by_source- importance distribution (violin) per source
+  #   decisive_vs_rest    - Decisive windows vs background (boxploty + test)
+  #   temporal_profile    - average |importance| along the position in the track
+  #   scatter             - scatter importance vs one feature (see scatter_feature)
+  #   corr_table          - CSV table of rho/p/n (globally + per source)
+  #   lines               - PAIRS OF LINES: importance (top) + feature (bottom), 1 file/pair
+  plots:
+    # - corr_heatmap
+    # - importance_by_source
+    # - decisive_vs_rest
+    - decisive_vs_rest_v2
+    # - temporal_profile
+    # - scatter
+    # - corr_table
+    # - lines
+
+  # Feature to scatter against importance (only for "scatter" plot). Must be in the features list above.
+  scatter_feature: "flatness_min" # flatness_min etc. for full frequency range, energy_fraction etc. for 4 bands

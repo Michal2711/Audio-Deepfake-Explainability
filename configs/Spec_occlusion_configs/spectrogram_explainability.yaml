@@ -63,11 +63,17 @@ explainability:
     stride_freq_percent: 20.0
 
     frequency_ranges_hz:
-      - [0, 8000]  # Full range
-      # - [250, 500]
-      # - [500, 800]
-      # - [2000, 3000]
-      # - [3000, 4000]
+      # - [0, 8000]  # Full range
+      - [20, 100]
+      - [100, 175]
+      - [175, 250]
+      - [250, 500]
+      - [500, 800]
+      - [800, 2000]
+      - [2000, 3000]
+      - [3000, 4000]
+      - [4000, 6000]
+      - [6000, 8000]
 
     # patch_time_frames: 2048
     # patch_size: [2048, 128]   # [time_frames, freq_bins] [2048, 128] = 23.22s, 128 bins
@@ -88,7 +94,7 @@ explainability:
 # Output configuration
 output:
   result_path: "results/SpectrogramExplainability/FakeRealMusicOriginal/Occlusion/Sonics/"
-  experiment_name: "STFT_Occlusion_8kHz_5s"
+  experiment_name: "STFT_Occlusion_Featured_FullSeparatedBands_5s"
 
 # Checkpoint
 checkpoint:
