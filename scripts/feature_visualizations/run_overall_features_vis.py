@@ -518,15 +518,15 @@ def plot_predictions_and_features_grid_fixed_10(
     dpi: int = 300,
 ):
     """
-    Jeden plik JPG na jedną cechę/statystykę.
-    Układ:
-    - 2 wiersze x 5 kolumn
-    - kolumny: REAL, ElevenLabs, SUNO, SUNO PRO, UDIO
-    - górny wiersz: prediction_score
-    - dolny wiersz: wartość cechy
-    - wspólna oś Y w obrębie każdego wiersza
-    - oś X lokalna dla każdego modelu: 0..n_points-1
-    - pod każdą kolumną mapowanie indeksów do tracków
+    One JPG file per feature/statistic.
+    Layout:
+    - 2 rows x 5 columns
+    - columns: REAL, ElevenLabs, SUNO, SUNO PRO, UDIO
+    - top row: prediction_score
+    - bottom row: feature value
+    - shared Y axis within each row
+    - local X axis for each model: 0..n_points-1
+    - under each column: mapping of indices to tracks
     """
 
     try:
@@ -541,7 +541,6 @@ def plot_predictions_and_features_grid_fixed_10(
 
     df = df_features.copy()
 
-    # Ujednolicenie nazw kolumn
     if "track_stem" not in df.columns and "trackstem" in df.columns:
         df["track_stem"] = df["trackstem"]
 
@@ -649,7 +648,6 @@ def plot_predictions_and_features_grid_fixed_10(
                 hspace=0.22,
             )
 
-            # wspólne zakresy Y dla całych wierszy
             pred_min, pred_max = 0.0, 1.0
 
             feat_vals = []
@@ -741,7 +739,6 @@ def plot_predictions_and_features_grid_fixed_10(
                     frameon=True,
                 )
 
-                # mapowanie POD KAŻDĄ kolumną
                 short_labels = []
                 for i in range(n_points):
                     if i < len(model_files):
@@ -799,30 +796,6 @@ def plot_predictions_and_features_grid_sorted_by_prediction(
     n_points: int = 10,
     dpi: int = 300,
 ):
-    """
-    Jeden plik JPG na jedną cechę/statystykę.
-    Struktura zapisu:
-        output_dir/
-            predictions_and_features_grid_sorted_by_prediction/
-                f0/
-                    f0_min_all_models_sorted_by_prediction.jpg
-                    f0_mean_all_models_sorted_by_prediction.jpg
-                    ...
-                spectralcentroid/
-                    spectralcentroid_min_all_models_sorted_by_prediction.jpg
-                    ...
-
-    Układ wykresu:
-    - 2 wiersze x N kolumn
-    - kolumny: REAL, ElevenLabs, SUNO, SUNO PRO, UDIO
-    - górny wiersz: prediction_score
-    - dolny wiersz: wartość cechy
-    - wspólna oś Y w obrębie każdego wiersza
-    - oś X lokalna dla każdego modelu: 0..n_points-1
-    - próbki w każdej kolumnie posortowane rosnąco po prediction_score
-    - mapowanie indeksów pod każdą kolumną
-    """
-
     try:
         setup_professional_style()
     except NameError:
@@ -857,7 +830,6 @@ def plot_predictions_and_features_grid_sorted_by_prediction(
     def prepare_model_subset_sorted_by_prediction(
         df_model: pd.DataFrame, value_col: str, n_points: int
     ):
-        # Ustalamy kolejność próbek na podstawie najmniejszego prediction_score per track
         order_df = (
             df_model[["track_stem", "prediction_score"]]
             .dropna(subset=["track_stem", "prediction_score"])

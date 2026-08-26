@@ -16,6 +16,9 @@ import soundfile as sf
 import tempfile
 import os
 
+import numpy as np
+from band_profile import per_band_spectral_profile
+
 
 import matplotlib
 matplotlib.use("Agg")
@@ -133,6 +136,34 @@ class SpectrogramCheckpoint:
         
         with open(self.progress_log, 'a', encoding='utf-8') as f:
             f.write(f"[PROCESSED] {datetime.now().isoformat()} | {file_path}\n")
+
+def window_spectral_features(y_win: np.ndarray, sr: int,
+                             n_fft: int = 2048, hop_length: int = 512) -> dict[str, float]:
+    """Feature extraction for a single window of audio."""
+    if len(y_win) < n_fft:
+        y_win = np.pad(y_win, (0, n_fft - len(y_win)))
+    S = np.abs(librosa.stft(y_win, n_fft=n_fft, hop_length=hop_length))
+    rms = librosa.feature.rms(S=S)[0]
+    flat = librosa.feature.spectral_flatness(S=S)[0]
+    return {
+        "rms_mean": float(np.mean(rms)), "rms_std": float(np.std(rms)),
+        "rms_min": float(np.min(rms)),
+        "centroid_mean": float(np.mean(librosa.feature.spectral_centroid(S=S, sr=sr)[0])),
+        "bandwidth_mean": float(np.mean(librosa.feature.spectral_bandwidth(S=S, sr=sr)[0])),
+        "rolloff85_mean": float(np.mean(librosa.feature.spectral_rolloff(S=S, sr=sr, roll_percent=0.85)[0])),
+        "rolloff99_mean": float(np.mean(librosa.feature.spectral_rolloff(S=S, sr=sr, roll_percent=0.99)[0])),
+        "flatness_mean": float(np.mean(flat)), "flatness_min": float(np.min(flat)),
+        "contrast_mean": float(np.mean(librosa.feature.spectral_contrast(S=S, sr=sr))),
+        "zcr_mean": float(np.mean(librosa.feature.zero_crossing_rate(y_win)[0])),
+        "onset_mean": float(np.mean(librosa.onset.onset_strength(y=y_win, sr=sr))),
+    }
+
+def window_band_features(y_win: np.ndarray, sr: int, band: tuple[float, float],
+                         n_fft: int = 2048, hop_length: int = 512) -> dict[str, float]:
+    """Feature extraction for a single window of audio in a specific frequency band."""
+    prof = per_band_spectral_profile(y_win, sr, [band], n_fft=n_fft, hop_length=hop_length)[band]
+    return {"energy_fraction": prof["energy_fraction"],
+            "flatness": prof["flatness"], "dynamics_floor": prof["dynamics_floor"]}
 
 def visualize_spectrogram_saliency(
     importance_map: np.ndarray,
@@ -641,11 +672,11 @@ class SpectrogramExplainability:
         verbose: bool = True
     ) -> OcclusionResult:
         """
-        Generate occlusion-based saliency map for audio spectrogram.
+            Generate occlusion-based saliency map for audio spectrogram.
 
-        Supports two frequency modes:
-        1) full frequency grid based on patch_freq_percent / stride_freq_percent
-        2) explicit frequency ranges in Hz from self.frequency_ranges_hz
+            Supports two frequency modes:
+            1) full frequency grid based on patch_freq_percent / stride_freq_percent
+            2) explicit frequency ranges in Hz from self.frequency_ranges_hz
         """
 
         y, _ = librosa.load(audio_path, sr=self.sr, duration=self.duration, mono=True)
@@ -654,7 +685,6 @@ class SpectrogramExplainability:
 
         y_recon = self._match_len(self._invert_spectrogram(S), y)
         baseline_pred = self._predict_fn(y_recon, self.sr)
-        # baseline_pred = self._predict_fn(y, self.sr)
 
         if verbose:
             print(f" Baseline prediction: {baseline_pred:.4f}")
@@ -810,6 +840,17 @@ class SpectrogramExplainability:
             importance = float(baseline_pred - occluded_pred)
             importance_values.append(importance)
 
+            t_start_sec = float(t_start * self.hop_length / self.sr)
+            t_end_sec = float(t_end * self.hop_length / self.sr)
+
+            i0, i1 = int(t_start_sec * self.sr), int(t_end_sec * self.sr)
+            y_win = y[i0:i1]
+
+            if self.frequency_ranges_hz is None or len(self.frequency_ranges_hz) == 1: # [0, 8000] - full range
+                feats = window_spectral_features(y_win, self.sr)
+            else:
+                feats = window_band_features(y_win, self.sr, (freq_hz_start, freq_hz_end))
+
             patch_importances.append({
                 "patch_idx": int(patch_idx),
                 "file_name": file_name,
@@ -818,14 +859,15 @@ class SpectrogramExplainability:
                 "t_end": int(t_end),
                 "f_start": int(f_start),
                 "f_end": int(f_end),
-                "t_start_sec": float(t_start * self.hop_length / self.sr),
-                "t_end_sec": float(t_end * self.hop_length / self.sr),
+                "t_start_sec": t_start_sec,
+                "t_end_sec": t_end_sec,
                 "freq_hz_start": float(freq_hz_start),
                 "freq_hz_end": float(freq_hz_end),
                 "freq_range_source": patch.get("freq_range_source"),
                 "baseline_pred": float(baseline_pred),
                 "occluded_pred": float(occluded_pred),
-                "importance": importance
+                "importance": importance,
+                "features": feats
             })
 
             importance_map[f_start:f_end, t_start:t_end] += importance
@@ -868,8 +910,8 @@ class SpectrogramExplainability:
         verbose: bool = True
     ) -> RiseResult:
         """
-        RISE (Randomized Input Sampling for Explanation).
-        Much faster than occlusion - uses random masks instead of sliding window.
+            RISE (Randomized Input Sampling for Explanation).
+            Much faster than occlusion - uses random masks instead of sliding window.
         """
         
         y, _ = librosa.load(audio_path, sr=self.sr, duration=self.duration, mono=True)
@@ -954,12 +996,12 @@ class SpectrogramExplainability:
         folder_name: str = ""
     ) -> Optional[Dict[str, Any]]:
         """
-        Process single audio file.
+            Process single audio file.
 
-        :param audio_path: Path to audio file
-        :param output_dir: Output directory for visualizations
-        :param baseline_threshold: Minimum baseline prediction to process
-        :return: Dictionary with aggregate results + per-window results
+            :param audio_path: Path to audio file
+            :param output_dir: Output directory for visualizations
+            :param baseline_threshold: Minimum baseline prediction to process
+            :return: Dictionary with aggregate results + per-window results
         """
 
         if self.profiler:
@@ -1077,15 +1119,15 @@ class SpectrogramExplainability:
         results_path: Optional[str | Path] = None
     ) -> pd.DataFrame:
         """
-        Run spectrogram explainability experiment on dataset.
+            Run spectrogram explainability experiment on dataset.
 
-        :param base_path: Base path to dataset
-        :param output_dir: Output directory
-        :param models_to_process: List of model folders to process (None = all)
-        :param max_samples_per_model: Max samples per model folder
-        :param baseline_threshold: Minimum prediction threshold
-        :param resume: Resume from checkpoint
-        :return: DataFrame with aggregate per-file results
+            :param base_path: Base path to dataset
+            :param output_dir: Output directory
+            :param models_to_process: List of model folders to process (None = all)
+            :param max_samples_per_model: Max samples per model folder
+            :param baseline_threshold: Minimum prediction threshold
+            :param resume: Resume from checkpoint
+            :return: DataFrame with aggregate per-file results
         """
 
         base_path = Path(base_path)
@@ -1166,7 +1208,6 @@ class SpectrogramExplainability:
                         file_key = result["file_name"]
 
                         json_result = dict(result)
-                        # json_result["window_results_count"] = len(window_rows)
 
                         wrapper = {
                             model_name: {
@@ -1195,21 +1236,11 @@ class SpectrogramExplainability:
                 return pd.DataFrame()
 
             df = pd.DataFrame(results)
-            windows_df = pd.DataFrame(window_results_all)
-
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            csv_path = output_dir / f"spectrogram_results_{timestamp}.csv"
-            windows_csv_path = output_dir / f"spectrogram_window_results_{timestamp}.csv"
-
-            df.to_csv(csv_path, index=False)
-            windows_df.to_csv(windows_csv_path, index=False)
 
             print("\n" + "=" * 70)
             print("✅ Experiment completed!")
             print("=" * 70)
             print(f"📊 Processed files: {len(df)}")
-            print(f"📄 Aggregate results saved: {csv_path}")
-            print(f"🪟 Window-level results saved: {windows_csv_path}")
             print(f"🗺️ Saliency maps: {saliency_dir}")
             print("=" * 70 + "\n")
 
@@ -1238,10 +1269,10 @@ def visualize_aggregate_results(
     output_dir: str | Path
 ):
     """
-    Create aggregate visualizations from experiment results.
+        Create aggregate visualizations from experiment results.
 
-    :param results_df: DataFrame with aggregate per-file experiment results
-    :param output_dir: Output directory for visualizations
+        :param results_df: DataFrame with aggregate per-file experiment results
+        :param output_dir: Output directory for visualizations
     """
 
     output_dir = Path(output_dir)

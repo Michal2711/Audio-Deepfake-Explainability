@@ -19,8 +19,8 @@ from feature_extraction import (
 )
 def append_update_features(new_features: dict, features_path: Path):
     """
-    Merged new features with existing ones in a JSON file.
-    Full track and segmented handling.
+        Merged new features with existing ones in a JSON file.
+        Full track and segmented handling.
     """
 
     def is_empty_features(entry: dict) -> bool:

@@ -84,10 +84,10 @@ def timed(name: str):
     return decorator
 
 def append_summary_long(new_results: dict, summary_csv: Path, model_tag: str) -> None:
-    """Dopisuje do jednego długiego CSV: model, folder, utwor, pasmo, delta.
-
-    model_tag: 'sonics' albo 'artifactnet' - pozwala porownywac modele w jednym pliku.
-    Format dlugi (tidy) jest idealny do pivotow i wykresow porownawczych.
+    """
+        Appends new results to a long-format CSV file for comparison across models.
+        model_tag: 'sonics' or 'artifactnet' - allows comparing models in one file.
+        The long format (tidy) is ideal for pivot tables and comparative plots.
     """
     summary_csv.parent.mkdir(parents=True, exist_ok=True)
     write_header = not summary_csv.exists()
@@ -262,9 +262,9 @@ def match_rms(ref: np.ndarray, x: np.ndarray, eps: float = 1e-8) -> np.ndarray:
 
 def smooth_band_keep_mask(freqs: np.ndarray, low: float, high: float, trans: float = 200.0) -> np.ndarray:
     """
-    Returns a keep mask (1 = keep, 0 = mute) with smooth edges.
-    The band [low, high] is faded to 0; outside the band the mask is ~1.
-    trans: width of the transition area on both sides in Hz.
+        Returns a keep mask (1 = keep, 0 = mute) with smooth edges.
+        The band [low, high] is faded to 0; outside the band the mask is ~1.
+        trans: width of the transition area on both sides in Hz.
     """
     f = freqs.astype(float)
     m = np.ones_like(f, dtype=float)
@@ -508,7 +508,6 @@ class FrequencyBandPerturbation:
             "bands": []
         }
 
-        # Przygotuj częstotliwości odpowiadające indeksom w S
         freqs = librosa.fft_frequencies(sr=self.sr, n_fft=self.n_fft)
 
         for idx, p in enumerate(batch_importances, 1):
@@ -516,8 +515,6 @@ class FrequencyBandPerturbation:
             high = p["high"]
             importance = p["importance"]
             component = p.get("component", "mixture")
-            # component_dir = save_dir / "freq_batches"
-            # component_dir.mkdir(parents=True, exist_ok=True)
 
             if self.use_original_audio:
                 y_band = y.copy()
@@ -531,17 +528,6 @@ class FrequencyBandPerturbation:
                 y_band = self._invert_spectrogram(S_band)
                 
             importance_type = "POSITIVE" if importance > 0 else "NEGATIVE" if importance < 0 else "NEUTRAL"
-
-            # if save_audio:
-            #     # Normalization to prevent clipping
-            #     if np.max(np.abs(y_band)) > 0:
-            #         y_band = y_band / np.max(np.abs(y_band)) * 0.99
-
-            #     out_path = component_dir / (
-            #         f"{file_name}__{component}__{int(low)}-{int(high)}Hz_{importance_type}_"
-            #         f"{importance:+.3f}.wav"
-            #     )
-            #     sf.write(str(out_path), y_band, self.sr)
             
             metadata["bands"].append({
                 "component": component,
@@ -573,7 +559,6 @@ class FrequencyBandPerturbation:
         file_attempt: int = 0,
         max_file_retries: int = 3,
         retry_on_error: bool = True,
-        # save_audio: bool = False,
         audio_root: Optional[Path] = None,
         file_name: Optional[str] = None
     ) -> Optional[FBDResult]:
@@ -596,18 +581,16 @@ class FrequencyBandPerturbation:
                     f"(attempt {file_attempt + 2}/{max_file_retries})"
                 )
                 time.sleep(2.0 * (file_attempt + 1))
-                return None  # pozwól nadrzędnej pętli spróbować jeszcze raz
+                return None
 
             if self.checkpoint:
                 self.checkpoint.mark_as_processed(audio_path, success=False, error_msg=error_msg)
             return None
             
-        # 2. Spektrogram
         S, S_db = self._compute_spectrogram(sig)
         mag, phase = librosa.magphase(S)
         freqs = librosa.fft_frequencies(sr=self.sr, n_fft=self.n_fft)
 
-        # 3. Perturbacja pasm
         batch_importances: list[dict] = []
         importance_map = np.zeros_like(mag, dtype=float)
 
@@ -648,7 +631,6 @@ class FrequencyBandPerturbation:
 
             if (self.save_perturbed_audio_only or self.save_reversed_perturbed_audio_only) and audio_root is not None:
                 comp_dir = audio_root / component_name
-                freq_batches_dir = comp_dir / "freq_batches"
                 if self.save_perturbed_audio_only:
                     separated_dir = comp_dir / "separated_bands"
                 elif self.save_reversed_perturbed_audio_only:
@@ -665,7 +647,7 @@ class FrequencyBandPerturbation:
                     if self.normalize_loudness:
                         y_sep_save = match_rms(sig, y_sep_save)
                 elif self.save_reversed_perturbed_audio_only:
-                    y_sep_save = y_p  # save mix minus perturbed band (reversed)
+                    y_sep_save = y_p
                     S_sep = S_p
 
                 if np.max(np.abs(y_sep_save)) > 0:
@@ -737,7 +719,6 @@ class FrequencyBandPerturbation:
                 audio_path=audio_path,
                 max_file_retries=max_file_retries,
                 retry_on_error=retry_on_error,
-                # save_audio=self.save_perturbed_audio_only,
                 audio_root=track_output_dir if self.save_perturbed_audio_only or self.save_reversed_perturbed_audio_only else None,
                 file_name=file_name
             )
@@ -1079,78 +1060,6 @@ class FrequencyBandPerturbation:
             return pd.DataFrame()
         return pd.DataFrame(rows)
 
-    # def visualize_results(self, results_df: pd.DataFrame, output_dir: str | Path = "fbp_results") -> None:
-    #     out = Path(output_dir)
-    #     out.mkdir(parents=True, exist_ok=True)
-
-    #     band_df = self.expand_band_level_results(results_df)
-    #     if band_df.empty:
-    #         print("⚠️ No bands data")
-    #         return
-
-    #     band_order = sorted(band_df["band"].unique(), key=lambda x: int(str(x).split("-")[0]))
-
-    #     # 1. HEATMAP MODEL × BAND
-    #     pivot_model_band = band_df.pivot_table(index="folder", columns="band", values="delta", aggfunc="mean").reindex(columns=band_order)
-    #     plt.figure(figsize=(14, 8))
-    #     sns.heatmap(pivot_model_band, annot=True, fmt=".3f", cmap="coolwarm", center=0, linewidths=0.5, 
-    #                 cbar_kws={"label": "Mean Δ"})
-    #     plt.title("Average prediction change (Δ) per model and band", fontsize=14, fontweight="bold")
-    #     plt.xlabel("Band (Hz)", fontsize=12)
-    #     plt.ylabel("Model", fontsize=12)
-    #     plt.tight_layout()
-    #     plt.savefig(out / "heatmap_model_x_band.png", dpi=300, bbox_inches="tight")
-    #     plt.close()
-
-    #     # 2. HEATMAP COMPONENT × BAND
-    #     pivot_comp_band = band_df.pivot_table(index="component", columns="band", values="delta", aggfunc="mean").reindex(columns=band_order)
-    #     plt.figure(figsize=(12, 8))
-    #     sns.heatmap(pivot_comp_band, annot=True, fmt=".3f", cmap="coolwarm", center=0, linewidths=0.5,
-    #                 cbar_kws={"label": "Mean Δ"})
-    #     plt.title("Average Δ per component and band", fontsize=14, fontweight="bold")
-    #     plt.xlabel("Band (Hz)")
-    #     plt.ylabel("Component")
-    #     plt.tight_layout()
-    #     plt.savefig(out / "heatmap_component_x_band.png", dpi=300, bbox_inches="tight")
-    #     plt.close()
-
-    #     # 3. TOP-K PASM
-    #     band_df["abs_delta"] = band_df["delta"].abs()
-    #     plt.figure(figsize=(14, 8))
-    #     sns.barplot(data=band_df, x="folder", y="abs_delta", hue="band")
-    #     plt.title("Average |Δ| per model and band")
-    #     plt.xlabel("Model")
-    #     plt.ylabel("|Prediction change|")
-    #     plt.legend(title="Band (Hz)", bbox_to_anchor=(1.05, 1), loc="upper left")
-    #     plt.tight_layout()
-    #     plt.savefig(out / "all_bands_horizontal.png", dpi=300)
-
-    #     # 4. BOXPLOT Δ per BAND + COMPONENT
-    #     plt.figure(figsize=(16, 8))
-    #     sns.boxplot(data=band_df, x="band", y="delta", hue="component")
-    #     plt.title("Distribution of Δ per band and component", fontsize=14, fontweight="bold")
-    #     plt.xticks(rotation=45)
-    #     plt.legend(title="Component", bbox_to_anchor=(1.05, 1), loc="upper left")
-    #     plt.tight_layout()
-    #     plt.savefig(out / "boxplot_delta_per_band_component.png", dpi=300, bbox_inches="tight")
-    #     plt.close()
-
-    #     # 5. GLOBAL per MODEL
-    #     if "global_mean_importance" in results_df.columns:
-    #         global_mean = results_df.groupby("folder")["global_mean_importance"].mean().sort_values()
-            
-    #         plt.figure(figsize=(10, 6))
-    #         global_mean.plot(kind="bar", color="steelblue", alpha=0.8)
-    #         plt.title("Average global importance per model")
-    #         plt.ylabel("Global mean importance")
-    #         plt.xticks(rotation=45)
-    #         plt.grid(axis="y", alpha=0.3)
-    #         plt.tight_layout()
-    #         plt.savefig(out / "global_importance_per_model.png", dpi=300, bbox_inches="tight")
-    #         plt.close()
-
-    #     print(f"✅ {len(list(out.glob('*.png')))} plots save in {out}")
-
     def visualize_results(self, results_df: pd.DataFrame, output_dir: str | Path = "fbp_results") -> None:
         out = Path(output_dir)
         out.mkdir(parents=True, exist_ok=True)
@@ -1251,7 +1160,7 @@ class FrequencyBandPerturbation:
 
     def visualize_orig_vs_masked_spectrogram(self, S_orig, S_masked, filename, compdir, component, low, high, delta):
         """
-        Saves two spectrograms: original and masked to batches_vis.
+            Saves two spectrograms: original and masked to batches_vis.
         """       
         Sdb_orig = librosa.amplitude_to_db(np.abs(S_orig), ref=np.max)
         Sdb_masked = librosa.amplitude_to_db(np.abs(S_masked), ref=np.max)
@@ -1306,7 +1215,6 @@ def visualize_fbp_saliency(
     y_ticks_idx = [np.argmin(np.abs(freqs - hz)) for hz in y_ticks_hz]
     y_ticks_lbl = [f"{f}" for f in y_ticks_hz]
 
-    # maska jak w visualize_spectrogram_saliency
     if abs_threshold is not None:
         mask = np.abs(importance_map) >= abs_threshold
         maskinfo = f"|Δ pred| ≥ {abs_threshold:.2f}"
@@ -1324,7 +1232,7 @@ def visualize_fbp_saliency(
 
     fig, axes = plt.subplots(4, 1, figsize=(18, 16))
 
-    # 1. Oryginalny spektrogram (czas–częstotliwość)
+    # 1. Original STFT Spectrogram
     img1 = librosa.display.specshow(
         spectrogram_db,
         sr=sr,
@@ -1338,7 +1246,7 @@ def visualize_fbp_saliency(
     axes[0].set_ylabel("Frequency (Hz)", fontsize=11)
     plt.colorbar(img1, ax=axes[0], format="%+2.0f dB")
 
-    # 2. Pełna mapa Δ
+    # 2. Full Importance Map (Δ Prediction)
     fullmap_absmax = np.max(np.abs(importance_map))
     im2 = axes[1].imshow(
         importance_map,
@@ -1355,7 +1263,7 @@ def visualize_fbp_saliency(
     axes[1].set_yticklabels(y_ticks_lbl)
     plt.colorbar(im2, ax=axes[1], label="Importance (Δ prediction)", orientation="vertical")
 
-    # 3. Tylko wyróżnione regiony
+    # 3. Filtered Importance Map (Highlighted Regions)
     im3 = axes[2].imshow(
         filtered_map,
         aspect="auto",
@@ -1371,7 +1279,7 @@ def visualize_fbp_saliency(
     axes[2].set_yticklabels(y_ticks_lbl)
     plt.colorbar(im3, ax=axes[2], label="Importance", orientation="vertical")
 
-    # 4. Overlay: Δ na spektrogramie
+    # 4. Overlay: Δ on Spectrogram
     if abs_threshold is not None or highlight_percent is not None:
         is_core = mask
         alpha_mask = np.zeros_like(importance_map, dtype=float) + 0.20
@@ -1433,9 +1341,9 @@ def visualize_file_bands(
     output_dir: Path | str
 ) -> None:
     """
-    Wizualizacja wpływu pasm dla pojedynczego pliku:
-    - barplot (Δ per band)
-    - opcjonalnie oddzielnie: dodatnie / ujemne Δ
+        Visualize the impact of frequency bands for a single file:
+        - barplot (Δ per band)
+        - optionally separately: positive / negative Δ
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)

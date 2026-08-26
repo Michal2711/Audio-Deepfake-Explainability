@@ -1,2019 +1,415 @@
+"""
+Visualization of occlusion results: relationship between window importance and physical features.
+The core of loading the config and reading the structure is preserved; visualizations have been redesigned.
+"""
+from __future__ import annotations
 import json
+import re
+import argparse
+from pathlib import Path
+
+import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
-import numpy as np
-import sys
-import argparse
-from pathlib import Path
-from collections import defaultdict
-
 import yaml
+from scipy.stats import spearmanr
 
-ROOT = Path(__file__).resolve().parents[2]
-SRC = ROOT / "src"
-if str(SRC) not in sys.path:
-    sys.path.insert(0, str(SRC))
+ROOT = Path(__file__).resolve().parents[0]
+SOURCES = ["REAL", "ElevenLabs", "SUNO", "SUNO_PRO", "UDIO"]
+GEN = [s for s in SOURCES if s != "REAL"]
 
-PROFESSIONAL_COLORS = {
-    'REAL': '#1f77b4',
-    'ElevenLabs': '#ff7f0e',
-    'SUNO': '#2ca02c',
-    'SUNO_PRO': '#d62728',
-    'UDIO': '#9467bd'
-}
 
-BOX_FILL_COLORS = {
-    'REAL': '#aec7e8',
-    'ElevenLabs': '#ffbb78',
-    'SUNO': '#98df8a',
-    'SUNO_PRO': '#ff9896',
-    'UDIO': '#c5b0d5'
-}
-
-SIGN_COLORS = {
-    'positive': '#2ca02c',
-    'negative': '#d62728'
-}
-
-def load_yaml(path: Path):
+def load_yaml(path: Path) -> dict:
     with open(path, "r", encoding="utf-8") as f:
         return yaml.safe_load(f)
-    
-def parse_args():
-    ap = argparse.ArgumentParser(
-        description="Visualize occlusion feature importance results"
-    )
-    ap.add_argument(
-        "--config",
-        default=str(ROOT / "configs" / "occlusion_features_vis.yaml"),
-        help="Path to the YAML configuration file",
-    )
+
+
+def parse_args() -> argparse.Namespace:
+    ap = argparse.ArgumentParser(description="Visualization of occlusion features")
+    ap.add_argument("--config", default=str(ROOT / "configs" / "occlusion_features_vis.yaml"),
+                    help="Path to YAML file")
     return ap.parse_args()
 
-def flatten_feature(feat_dict, prefix=''):
-                    result = {}
-                    
-                    for key, val in feat_dict.items():
-                        col_name = f"{prefix}_{key}" if prefix else key
-                        
-                        if isinstance(val, dict):
-                            stats_keys = {'min', 'mean', 'std', 'max'}
-                            
-                            if stats_keys.intersection(val.keys()):
-                                for stat_name, stat_val in val.items():
-                                    result[f"{col_name}_{stat_name}"] = float(stat_val) if isinstance(stat_val, (int, float)) else np.nan
-                            else:
-                                nested = flatten_feature(val, prefix=col_name)
-                                result.update(nested)
-                        
-                        elif isinstance(val, list):
-                            if len(val) > 0 and all(isinstance(x, (int, float)) for x in val):
-                                result[f"{col_name}_mean"] = float(np.mean(val))
-                                result[f"{col_name}_min"] = float(np.min(val))
-                                result[f"{col_name}_max"] = float(np.max(val))
-                                result[f"{col_name}_std"] = float(np.std(val)) if len(val) > 1 else 0.0
-                            else:
-                                pass
-                        
-                        elif isinstance(val, (int, float)):
-                            result[col_name] = float(val)
-                        elif isinstance(val, bool):
-                            result[col_name] = val
-                        elif isinstance(val, str):
-                            try:
-                                result[col_name] = float(val)
-                            except (ValueError, TypeError):
-                                pass
-                    
-                    return result
 
-def load_and_prepare_data_full(json_file):
-    """
-    Load JSON data and preserve ALL sub-features from nested structure.
-    
-    Data structure example:
-    {
-        model_name: {
-            track_id: {
-                "type": "patch",
-                "patches": {
-                    patch_name: {
-                        "features": {
-                            "duration": 120.0,
-                            "rms_wave": {"min": ..., "mean": ..., "std": ..., "max": ...},
-                            "jitter": {"jitter_local": ..., "jitter_rap": ..., ...},
-                            ...
-                        },
-                        "occlusion_meta": {
-                            "group": "words" | "best" | "most_influential",
-                            "rank": 1,
-                            "importance": -0.1234,
-                            "abs_importance": 0.1234,
-                            "tstart": 0,
-                            "tend": 512,
-                            "fstart": 0,
-                            "fend": 512,
-                            "start_time_sec": 0.0,
-                            "end_time_sec": 5.944308390022676,
-                            "patch_type": NEGATIVE | POSITIVE,
-                            "model": "ElevenLabs" | "REAL" | "SUNO" | "SUNO_PRO" | "UDIO",
-                            "track_stem": "some_track_name"
-                        }
-                    ...
-                    }
-                }
-            },
-            ...
-        },
-        ...
-    }
-    
-    Output:
-    - DataFrame with collumns: model, track, data_type, source, segment_id, [all_features}]
-    """
-    with open(json_file, 'r', encoding='utf-8') as f:
-        data = json.load(f)
-    
-    all_rows = []
-    
-    type_mapping = {
-        'ElevenLabs': 'GENERATED',       
-        'REAL': 'REAL',
-        'SUNO': 'GENERATED',
-        'SUNO_PRO': 'GENERATED',
-        'UDIO': 'GENERATED',
-    }
-    
-    for model_name, tracks_dict in data.items():
-        for track_key, track_data in tracks_dict.items():
-            
-            if not isinstance(track_data, dict) or 'patches' not in track_data:
-                continue
-            
-            patches_root = track_data.get('patches', {})
-            track_type = track_data.get('type', 'unknown')
-
-            for patch_key, patch_data in patches_root.items():
-
-                if not isinstance(patch_data, dict) or 'features' not in patch_data:
-                    continue
-
-                features = patch_data.get('features', {})
-                occlusion_meta = patch_data.get('occlusion_meta', {})
-                            
+def load_occlusion_dataframe(json_path: Path) -> pd.DataFrame:
+    """Flattens the structure model->track->window_results into a table with one row per window."""
+    data = json.load(open(json_path, "r", encoding="utf-8"))
+    rows: list[dict] = []
+    for source, tracks in data.items():
+        for track, rec in tracks.items():
+            base = float(rec.get("baseline_pred", np.nan))
+            for w in rec.get("window_results", []):
                 row = {
-                    'model': model_name,
-                    'track': track_key,
-                    'patch_key': patch_key,
-                    'data_type': type_mapping.get(model_name, model_name),
-                    **flatten_feature(occlusion_meta)
+                    "source": source, "track": track,
+                    "patch_idx": w.get("patch_idx"),
+                    "t_start_sec": w.get("t_start_sec"), "t_end_sec": w.get("t_end_sec"),
+                    "freq_hz_start": w.get("freq_hz_start"), "freq_hz_end": w.get("freq_hz_end"),
+                    "baseline_pred": base,
+                    "importance": float(w.get("importance", np.nan)),
                 }
-                
-                flattened = flatten_feature(features)
-                row.update(flattened)
-                
-                all_rows.append(row)
-    
-    features_df = pd.DataFrame(all_rows)
-    
-    if features_df.empty:
-        print("⚠️ Warning: No data loaded from JSON file!")
-        return features_df, []
-    
-    exclude_cols = {'model', 'track', 'patch_key', 'data_type'}
-    feature_cols = [col for col in features_df.columns if col not in exclude_cols]
-    
-    print(f"\n{'='*80}")
-    print(f"✅ Data loaded successfully!")
-    print(f"   • Models: {features_df['model'].unique().tolist()}")
-    print(f"   • Total records: {len(features_df)}")
-    print(f"   • Total features: {len(feature_cols)}")
-    print(f"   • Sample features: {feature_cols[:10]}")
-    print(f"{'='*80}\n")
-    
-    return features_df, feature_cols
-
-def format_influence_statistics_box(labels, plot_data):
-    rows = []
-
-    header = ["Group", "Mean", "Std", "Count"]
-    rows.append(header)
-
-    for label, data in zip(labels, plot_data):
-        if data is None or len(data) == 0:
-            continue
-
-        if "\n" in label:
-            model, sign = label.split("\n", 1)
-            group_name = f"{model} ({sign})"
-        else:
-            group_name = label
-
-        mean_str = f"{np.mean(data):.4f}"
-        std_str = f"{np.std(data):.4f}"
-        count_str = f"{len(data)}"
-
-        row = [group_name, mean_str, std_str, count_str]
-        rows.append(row)
-
-    if len(rows) == 1:
-        return ""
-
-    n_cols = len(rows[0])
-    col_widths = [
-        max(len(str(row[c])) for row in rows)
-        for c in range(n_cols)
-    ]
-
-    def fmt_row(row):
-        cells = []
-        for i, (val, w) in enumerate(zip(row, col_widths)):
-            text = str(val)
-            if i == 0:
-                cells.append(text.ljust(w))
-            else:
-                cells.append(text.rjust(w))
-        return "  ".join(cells)
-
-    lines = []
-    lines.append(fmt_row(rows[0]))
-    lines.append("─" * (sum(col_widths) + 2 * (n_cols - 1)))
-
-    for row in rows[1:]:
-        lines.append(fmt_row(row))
-
-    return "\n".join(lines)
-
-def add_bottom_stats_panel(fig, anchor_ax, text, width_frac=0.38, y_margin=0.04):
-    if not text:
-        return None
-
-    bbox = anchor_ax.get_position()
-
-    panel_width = bbox.width * width_frac
-    left = bbox.x0 + (bbox.width - panel_width) / 2.0
-
-    height = 0.10
-    bottom = y_margin
-
-    stats_ax = fig.add_axes([left, bottom, panel_width, height])
-    stats_ax.axis("off")
-
-    stats_ax.text(
-        0.0, 1.0, text,
-        ha="left", va="top",
-        fontsize=9,
-        transform=stats_ax.transAxes,
-        bbox=dict(
-            boxstyle="round,pad=0.4",
-            facecolor="white",
-            alpha=0.95,
-            edgecolor="black",
-            linewidth=1.0
-        ),
-        family="monospace"
-    )
-
-    return stats_ax
-
-def add_group_from_patch_key(features_df):
-    df = features_df.copy()
-
-    df['patch_key'] = df['patch_key'].astype(str)
-
-    conditions = [
-        df['patch_key'].str.contains('most_influential', case=False, na=False),
-        df['patch_key'].str.contains('best', case=False, na=False),
-        df['patch_key'].str.contains('worst', case=False, na=False),
-    ]
-    choices = ['most_influential', 'best', 'worst']
-
-    df['group'] = np.select(conditions, choices, default='other')
-
-    return df
-
-def add_window_label_from_patch_meta(features_df):
-    df = features_df.copy()
-
-    required_cols = ["tstart", "tend", "fstart", "fend"]
-    for col in required_cols:
-        if col not in df.columns:
-            print(f"Warning: Column '{col}' not found, skipping window labels.")
-            return df
-
-    df["t_start"] = df["tstart"].round(1)
-    df["t_end"] = df["tend"].round(1)
-    df["f_start"] = df["fstart"].round(0).astype(int)
-    df["f_end"] = df["fend"].round(0).astype(int)
-
-    df["window_label"] = (
-        df["t_start"].astype(str)
-        + "-"
-        + df["t_end"].astype(str)
-        + "s_"
-        + df["f_start"].astype(str)
-        + "-"
-        + df["f_end"].astype(str)
-        + "Mel"
-    )
-
-    print(f"Added window_label: {df['window_label'].nunique()} unique windows")
-    print("Sample windows:", df["window_label"].value_counts().head().to_dict())
+                feats = w.get("features", {})
+                if isinstance(feats, dict):
+                    for k, v in feats.items():
+                        row[k] = float(v) if isinstance(v, (int, float)) else np.nan
+                rows.append(row)
+    df = pd.DataFrame(rows)
+    # Normalized time position in track (0=start, 1=end) and absolute importance
+    df["t_mid_sec"] = (df["t_start_sec"] + df["t_end_sec"]) / 2
+    tot = df.groupby(["source", "track"])["t_end_sec"].transform("max")
+    df["t_norm"] = df["t_mid_sec"] / tot
+    df["abs_importance"] = df["importance"].abs()
     return df
 
 
-def setup_professional_style():
-    plt.rcParams['font.family'] = 'sans-serif'
-    plt.rcParams['font.sans-serif'] = ['Arial', 'Helvetica']
-    plt.rcParams['font.size'] = 10
-    plt.rcParams['axes.labelsize'] = 12
-    plt.rcParams['axes.titlesize'] = 13
-    plt.rcParams['xtick.labelsize'] = 11
-    plt.rcParams['ytick.labelsize'] = 11
-    plt.rcParams['legend.fontsize'] = 10
-    plt.rcParams['figure.titlesize'] = 16
-    
-    plt.rcParams['axes.grid'] = True
-    plt.rcParams['grid.alpha'] = 0.3
-    plt.rcParams['grid.linestyle'] = '--'
-    plt.rcParams['grid.linewidth'] = 0.5
-    
-    plt.rcParams['axes.linewidth'] = 1.5
-    plt.rcParams['xtick.major.width'] = 1.5
-    plt.rcParams['ytick.major.width'] = 1.5
-    
-    sns.set_palette("husl")
+def feature_columns(df: pd.DataFrame) -> list[str]:
+    meta = {"source", "track", "patch_idx", "t_start_sec", "t_end_sec", "freq_hz_start",
+            "freq_hz_end", "baseline_pred", "importance", "abs_importance", "t_mid_sec", "t_norm"}
+    return [c for c in df.columns if c not in meta and pd.api.types.is_numeric_dtype(df[c])]
 
-def viz2_real_vs_generated_boxplots_with_influence(
-        features_df,
-        base_output_folder=Path('./'),
-        importance_col='importance'
-):
-    setup_professional_style()
 
-    base_folder = Path(f'{base_output_folder}/visualizations_boxplot_pos_vs_neg')
-    base_folder.mkdir(exist_ok=True, parents=True)
+# ----------------------------- style -----------------------------
+def set_style() -> None:
+    sns.set_theme(style="whitegrid", context="talk")
+    plt.rcParams.update({"figure.dpi": 110, "savefig.dpi": 160, "axes.titleweight": "bold"})
 
-    print(f"\n{'='*80}")
-    print("Creating INFLUENCE-SPLIT boxplot visualizations for academic thesis...")
-    print(f"{'='*80}\n")
+PALETTE = {"REAL": "#4C72B0", "ElevenLabs": "#DD8452", "SUNO": "#55A868",
+           "SUNO_PRO": "#C44E52", "UDIO": "#8172B3"}
 
-    if importance_col not in features_df.columns:
-        raise ValueError(f"Column '{importance_col}' not found in features_df")
 
-    df = features_df.copy()
-    df['influence_sign'] = np.where(df[importance_col] >= 0,
-                                    'positive', 'negative')
-
-    exclude_cols = {
-        'model', 'track', 'patch_key', 'data_type',
-        importance_col, 'influence_sign'
-    }
-
-    occlusion_meta_cols = {
-        'group', 'rank', 'importance', 'abs_importance',
-        'tstart', 'tend', 'fstart', 'fend',
-        'start_time_sec', 'end_time_sec',
-        'patch_type', 'model', 'track_stem'
-    }
-
-    all_cols = [
-        col for col in df.columns
-        if col not in exclude_cols and col not in occlusion_meta_cols
-    ]
-
-    feature_groups = defaultdict(list)
-
-    for col in all_cols:
-        parts = col.split('_')
-        if len(parts) > 1 and parts[-1] in ['min', 'mean', 'std', 'max']:
-            base_name = '_'.join(parts[:-1])
-            stat = parts[-1]
-        else:
-            base_name = col
-            stat = 'single'
-        feature_groups[base_name].append((col, stat))
-
-    print(f"Found {len(feature_groups)} feature groups\n")
-
-    models = sorted(df['model'].dropna().unique())
-    signs = ['negative', 'positive']
-
-    for feature_base, columns_list in sorted(feature_groups.items()):
-        print(f"Processing feature: {feature_base}")
-
-        feature_folder = base_folder / feature_base
-        feature_folder.mkdir(exist_ok=True, parents=True)
-
-        if len(columns_list) == 1 and columns_list[0][1] == 'single':
-            col = columns_list[0][0]
-
-            fig, axes = plt.subplots(1, 2, figsize=(20, 8))
-            ax_models, ax_global = axes
-
-            plot_data = []
-            x_labels = []
-
-            for model in models:
-                for sign in signs:
-                    mask = (
-                        (df['model'] == model) &
-                        (df['influence_sign'] == sign)
-                    )
-                    data = df.loc[mask, col].dropna()
-                    if len(data) > 0:
-                        plot_data.append(data.values)
-                        x_labels.append(f'{model}\n{sign}')
-                    else:
-                        plot_data.append(None)
-                        x_labels.append(f'{model}\n{sign}')
-
-            non_empty_indices = [
-                i for i, d in enumerate(plot_data)
-                if d is not None and len(d) > 0
-            ]
-            if not non_empty_indices:
-                print(f"  ⚠️ SKIPPED: No valid data for feature '{col}'")
-                plt.close(fig)
-                continue
-
-            plot_data = [plot_data[i] for i in non_empty_indices]
-            x_labels = [x_labels[i] for i in non_empty_indices]
-
-            bp = ax_models.boxplot(
-                plot_data,
-                tick_labels=x_labels,
-                patch_artist=True,
-                widths=0.6,
-                showmeans=True,
-                meanline=False,
-                notch=False,
-                vert=True,
-                whis=1.5,
-                meanprops=dict(
-                    marker='D', markerfacecolor='red',
-                    markersize=7, markeredgecolor='darkred',
-                    markeredgewidth=1.5
-                ),
-                medianprops=dict(color='darkblue', linewidth=2),
-                whiskerprops=dict(linewidth=1.5, color='black'),
-                capprops=dict(linewidth=1.5, color='black'),
-                boxprops=dict(linewidth=1.5, color='black')
-            )
-
-            for i, patch in enumerate(bp['boxes']):
-                label = x_labels[i]
-                sign = 'positive' if 'positive' in label else 'negative'
-                color = SIGN_COLORS.get(sign, '#cccccc')
-                patch.set_facecolor(color)
-                patch.set_alpha(0.7)
-                patch.set_edgecolor('black')
-                patch.set_linewidth(2)
-
-            for i, data in enumerate(plot_data):
-                y = data
-                x = np.random.normal(i + 1, 0.05, size=len(y))
-                ax_models.scatter(
-                    x, y, alpha=0.35, s=25,
-                    color='black', edgecolors='gray', linewidth=0.5
-                )
-
-            ax_models.set_ylabel('Value', fontsize=13, fontweight='bold')
-            ax_models.set_title(
-                f'{col} per model (positive vs negative influence)',
-                fontsize=13, fontweight='bold', pad=15
-            )
-            ax_models.grid(axis='y', alpha=0.3, linestyle='--', linewidth=0.8)
-            ax_models.set_axisbelow(True)
-            ax_models.spines['top'].set_visible(False)
-            ax_models.spines['right'].set_visible(False)
-            ax_models.spines['left'].set_linewidth(1.8)
-            ax_models.spines['bottom'].set_linewidth(1.8)
-            for tick in ax_models.get_xticklabels():
-                tick.set_rotation(45)
-                tick.set_ha('right')
-
-            global_plot_data = []
-            global_labels = []
-            for sign in signs:
-                data = df.loc[df['influence_sign'] == sign, col].dropna()
-                if len(data) > 0:
-                    global_plot_data.append(data.values)
-                    global_labels.append(sign)
-
-            if global_plot_data:
-                bp2 = ax_global.boxplot(
-                    global_plot_data,
-                    tick_labels=global_labels,
-                    patch_artist=True,
-                    widths=0.6,
-                    showmeans=True,
-                    meanline=False,
-                    notch=False,
-                    vert=True,
-                    whis=1.5,
-                    meanprops=dict(
-                        marker='D', markerfacecolor='red',
-                        markersize=7, markeredgecolor='darkred',
-                        markeredgewidth=1.5
-                    ),
-                    medianprops=dict(color='darkblue', linewidth=2),
-                    whiskerprops=dict(linewidth=1.5, color='black'),
-                    capprops=dict(linewidth=1.5, color='black'),
-                    boxprops=dict(linewidth=1.5, color='black')
-                )
-
-                for i, patch in enumerate(bp2['boxes']):
-                    sign = global_labels[i]
-                    color = SIGN_COLORS.get(sign, '#cccccc')
-                    patch.set_facecolor(color)
-                    patch.set_alpha(0.7)
-                    patch.set_edgecolor('black')
-                    patch.set_linewidth(2)
-
-                for i, data in enumerate(global_plot_data):
-                    y = data
-                    x = np.random.normal(i + 1, 0.05, size=len(y))
-                    ax_global.scatter(
-                        x, y, alpha=0.35, s=25,
-                        color='black', edgecolors='gray', linewidth=0.5
-                    )
-
-                ax_global.set_ylabel('Value', fontsize=13, fontweight='bold')
-                ax_global.set_title(
-                    f'{col} (all models, positive vs negative influence)',
-                    fontsize=13, fontweight='bold', pad=15
-                )
-                ax_global.grid(axis='y', alpha=0.3, linestyle='--', linewidth=0.8)
-                ax_global.set_axisbelow(True)
-                ax_global.spines['top'].set_visible(False)
-                ax_global.spines['right'].set_visible(False)
-                ax_global.spines['left'].set_linewidth(1.8)
-                ax_global.spines['bottom'].set_linewidth(1.8)
+# ----------------------------- 1. Correlation Heatmap -----------------------------
+def plot_corr_heatmap(df: pd.DataFrame, feats: list[str], out: Path) -> None:
+    """rho Spearmana (importance vs feature) per source — main image 'which feature controls the decision'."""
+    srcs = [s for s in SOURCES if s in df["source"].unique()]
+    mat = np.full((len(feats), len(srcs)), np.nan)
+    ann = np.empty_like(mat, dtype=object)
+    for j, s in enumerate(srcs):
+        sub = df[df["source"] == s]
+        for i, f in enumerate(feats):
+            x, y = sub["importance"].values, sub[f].values
+            m = ~(np.isnan(x) | np.isnan(y))
+            if m.sum() >= 5:
+                rho, p = spearmanr(x[m], y[m])
+                mat[i, j] = rho
+                ann[i, j] = f"{rho:+.2f}" + ("*" if p < 0.05 else "")
             else:
-                ax_global.text(
-                    0.5, 0.5,
-                    'No data for positive / negative influence',
-                    transform=ax_global.transAxes,
-                    ha='center', va='center', fontsize=12, color='red'
-                )
-                ax_global.axis('off')
+                ann[i, j] = ""
+    fig, ax = plt.subplots(figsize=(1.6 * len(srcs) + 3, 0.5 * len(feats) + 2))
+    sns.heatmap(mat, xticklabels=srcs, yticklabels=feats, annot=ann, fmt="",
+                cmap="RdBu_r", center=0, vmin=-1, vmax=1, linewidths=0.5,
+                cbar_kws={"label": "rho (importance vs feature)"}, ax=ax)
+    ax.set_title("Correlation of window importance with physical features\n(* p<0.05)")
+    plt.tight_layout(); fig.savefig(out / "01_corr_heatmap.png"); plt.close(fig)
 
-            fig.suptitle(
-                f'Feature Analysis (influence split): '
-                f'{feature_base.replace("_", " ").title()}',
-                fontsize=16, fontweight='bold', y=0.97
-            )
 
-            plt.tight_layout(rect=[0.03, 0.14, 0.97, 0.93])
+# ----------------------------- 2. Importance per source -----------------------------
+def plot_importance_by_source(df: pd.DataFrame, out: Path) -> None:
+    fig, ax = plt.subplots(figsize=(9, 5.5))
+    order = [s for s in SOURCES if s in df["source"].unique()]
+    sns.violinplot(data=df, x="source", y="importance", order=order, hue="source",
+                   palette=PALETTE, inner="quartile", cut=0, legend=False, ax=ax)
+    ax.axhline(0, color="k", lw=1, ls="--", alpha=0.6)
+    ax.set_title("Distribution of window importance by source\n(>0: removing the window decreases P(Fake) = the window carried evidence of synthesis)")
+    ax.set_xlabel(""); ax.set_ylabel("importance (baseline - occluded)")
+    plt.setp(ax.get_xticklabels(), rotation=20, ha="right")
+    plt.tight_layout(); fig.savefig(out / "02_importance_by_source.png"); plt.close(fig)
 
-            stats_text = format_influence_statistics_box(x_labels, plot_data)
-            add_bottom_stats_panel(fig, ax_models, stats_text,
-                                   width_frac=0.45, y_margin=0.04)
 
-            if global_plot_data:
-                global_stats_text = format_influence_statistics_box(
-                    global_labels, global_plot_data
-                )
-                add_bottom_stats_panel(fig, ax_global, global_stats_text,
-                                       width_frac=0.30, y_margin=0.04)
-
-            output_file = feature_folder / f'{feature_base}_influence_boxplots.png'
-            plt.savefig(
-                output_file, dpi=300, bbox_inches='tight',
-                facecolor='white', edgecolor='none'
-            )
-            plt.close(fig)
-
-            print(f"  ✓ Saved: {output_file}")
-
+# ----------------------------- 3. Decisive windows vs background -----------------------------
+def plot_decisive_vs_rest(df: pd.DataFrame, feats: list[str], out: Path, top_q: float = 0.75) -> None:
+    """Compare features of windows with high |importance| (upper quartile) vs the rest, per feature."""
+    d = df.copy()
+    thr = d.groupby("source")["abs_importance"].transform(lambda x: x.quantile(top_q))
+    d["grupa"] = np.where(d["abs_importance"] >= thr, "decisive", "background")
+    n = len(feats); cols = 3; rows = int(np.ceil(n / cols))
+    fig, axes = plt.subplots(rows, cols, figsize=(5 * cols, 3.6 * rows))
+    for ax, f in zip(np.ravel(axes), feats):
+        sns.boxplot(data=d, x="grupa", y=f, order=["background", "decisive"], hue="grupa",
+                    palette={"background": "#B0B0B0", "decisive": "#C44E52"}, showfliers=False, legend=False, ax=ax)
+        # test roznicy
+        a = d[d.grupa == "decisive"][f].dropna(); b = d[d.grupa == "background"][f].dropna()
+        if len(a) > 5 and len(b) > 5:
+            from scipy.stats import mannwhitneyu
+            _, p = mannwhitneyu(a, b)
+            ax.set_title(f"{f}  (p={p:.1e})", fontsize=11)
         else:
-            stat_order = ['min', 'mean', 'std', 'max']
-            columns_sorted = sorted(
-                columns_list,
-                key=lambda x: next(
-                    (i for i, stat in enumerate(stat_order) if stat == x[1]),
-                    999
-                )
-            )
-
-            for col, stat in columns_sorted:
-                stat_label = stat.upper() if stat != 'single' else col
-                print(f"    -> Stat: {stat_label} ({col})")
-
-                fig, axes = plt.subplots(1, 2, figsize=(20, 8))
-                ax_models, ax_global = axes
-
-                plot_data = []
-                x_labels = []
-
-                for model in models:
-                    for sign in signs:
-                        mask = (
-                            (df['model'] == model) &
-                            (df['influence_sign'] == sign)
-                        )
-                        data = df.loc[mask, col].dropna()
-                        if len(data) > 0:
-                            plot_data.append(data.values)
-                            x_labels.append(f'{model}\n{sign}')
-                        else:
-                            plot_data.append(None)
-                            x_labels.append(f'{model}\n{sign}')
-
-                non_empty_indices = [
-                    i for i, d in enumerate(plot_data)
-                    if d is not None and len(d) > 0
-                ]
-                if not non_empty_indices:
-                    print(f"      ⚠️ SKIPPED: No valid data for {col}")
-                    plt.close(fig)
-                    continue
-
-                plot_data = [plot_data[i] for i in non_empty_indices]
-                x_labels = [x_labels[i] for i in non_empty_indices]
-
-                bp = ax_models.boxplot(
-                    plot_data,
-                    tick_labels=x_labels,
-                    patch_artist=True,
-                    widths=0.6,
-                    showmeans=True,
-                    meanline=False,
-                    notch=False,
-                    vert=True,
-                    whis=1.5,
-                    meanprops=dict(
-                        marker='D', markerfacecolor='red',
-                        markersize=7, markeredgecolor='darkred',
-                        markeredgewidth=1.5
-                    ),
-                    medianprops=dict(color='darkblue', linewidth=2),
-                    whiskerprops=dict(linewidth=1.5, color='black'),
-                    capprops=dict(linewidth=1.5, color='black'),
-                    boxprops=dict(linewidth=1.5, color='black')
-                )
-
-                for i, patch in enumerate(bp['boxes']):
-                    label = x_labels[i]
-                    sign = 'positive' if 'positive' in label else 'negative'
-                    color = SIGN_COLORS.get(sign, '#cccccc')
-                    patch.set_facecolor(color)
-                    patch.set_alpha(0.7)
-                    patch.set_edgecolor('black')
-                    patch.set_linewidth(2)
-
-                for i, data in enumerate(plot_data):
-                    y = data
-                    x = np.random.normal(i + 1, 0.05, size=len(y))
-                    ax_models.scatter(
-                        x, y, alpha=0.35, s=25,
-                        color='black', edgecolors='gray', linewidth=0.5
-                    )
-
-                ax_models.set_ylabel('Value', fontsize=13, fontweight='bold')
-                ax_models.set_title(
-                    f'{feature_base} – {stat_label} per model\n'
-                    f'(positive vs negative influence)',
-                    fontsize=13, fontweight='bold', pad=15
-                )
-                ax_models.grid(axis='y', alpha=0.3, linestyle='--', linewidth=0.8)
-                ax_models.set_axisbelow(True)
-                ax_models.spines['top'].set_visible(False)
-                ax_models.spines['right'].set_visible(False)
-                ax_models.spines['left'].set_linewidth(1.8)
-                ax_models.spines['bottom'].set_linewidth(1.8)
-                for tick in ax_models.get_xticklabels():
-                    tick.set_rotation(45)
-                    tick.set_ha('right')
-
-                global_plot_data = []
-                global_labels = []
-                for sign in signs:
-                    data = df.loc[df['influence_sign'] == sign, col].dropna()
-                    if len(data) > 0:
-                        global_plot_data.append(data.values)
-                        global_labels.append(sign)
-
-                if global_plot_data:
-                    bp2 = ax_global.boxplot(
-                        global_plot_data,
-                        tick_labels=global_labels,
-                        patch_artist=True,
-                        widths=0.6,
-                        showmeans=True,
-                        meanline=False,
-                        notch=False,
-                        vert=True,
-                        whis=1.5,
-                        meanprops=dict(
-                            marker='D', markerfacecolor='red',
-                            markersize=7, markeredgecolor='darkred',
-                            markeredgewidth=1.5
-                        ),
-                        medianprops=dict(color='darkblue', linewidth=2),
-                        whiskerprops=dict(linewidth=1.5, color='black'),
-                        capprops=dict(linewidth=1.5, color='black'),
-                        boxprops=dict(linewidth=1.5, color='black')
-                    )
-
-                    for i, patch in enumerate(bp2['boxes']):
-                        sign = global_labels[i]
-                        color = SIGN_COLORS.get(sign, '#cccccc')
-                        patch.set_facecolor(color)
-                        patch.set_alpha(0.7)
-                        patch.set_edgecolor('black')
-                        patch.set_linewidth(2)
-
-                    for i, data in enumerate(global_plot_data):
-                        y = data
-                        x = np.random.normal(i + 1, 0.05, size=len(y))
-                        ax_global.scatter(
-                            x, y, alpha=0.35, s=25,
-                            color='black', edgecolors='gray', linewidth=0.5
-                        )
-
-                    ax_global.set_ylabel('Value', fontsize=13, fontweight='bold')
-                    ax_global.set_title(
-                        f'{feature_base} – {stat_label}\n'
-                        f'(all models, positive vs negative influence)',
-                        fontsize=13, fontweight='bold', pad=15
-                    )
-                    ax_global.grid(axis='y', alpha=0.3, linestyle='--', linewidth=0.8)
-                    ax_global.set_axisbelow(True)
-                    ax_global.spines['top'].set_visible(False)
-                    ax_global.spines['right'].set_visible(False)
-                    ax_global.spines['left'].set_linewidth(1.8)
-                    ax_global.spines['bottom'].set_linewidth(1.8)
-                else:
-                    ax_global.text(
-                        0.5, 0.5,
-                        f'No data for {stat_label}',
-                        transform=ax_global.transAxes,
-                        ha='center', va='center', fontsize=12, color='red'
-                    )
-                    ax_global.axis('off')
-
-                fig.suptitle(
-                    f'Feature Analysis (influence split): '
-                    f'{feature_base.replace("_", " ").title()} – {stat_label}',
-                    fontsize=16, fontweight='bold', y=0.97
-                )
-
-                plt.tight_layout(rect=[0.03, 0.14, 0.97, 0.93])
-
-                stats_text = format_influence_statistics_box(x_labels, plot_data)
-                add_bottom_stats_panel(fig, ax_models, stats_text,
-                                       width_frac=0.45, y_margin=0.04)
-
-                if global_plot_data:
-                    global_stats_text = format_influence_statistics_box(
-                        global_labels, global_plot_data
-                    )
-                    add_bottom_stats_panel(fig, ax_global, global_stats_text,
-                                           width_frac=0.30, y_margin=0.04)
-
-                output_file = feature_folder / f'{feature_base}_{stat}_influence_boxplots.png'
-                plt.savefig(
-                    output_file, dpi=300, bbox_inches='tight',
-                    facecolor='white', edgecolor='none'
-                )
-                plt.close(fig)
-
-                print(f"      ✓ Saved: {output_file}")
-
-    print(f"\n{'='*80}")
-    print(f"✅ Influence-split boxplot visualizations saved to: {base_folder}")
-    print(f"✅ Ready for academic thesis presentation!")
-    print(f"{'='*80}\n")
-
-def viz_best_vs_worst_boxplots(
-        features_df,
-        base_output_folder=Path('./'),
-        group_col='group',
-        importance_col='abs_importance'
-):
-    setup_professional_style()
-
-    base_folder = Path(f'{base_output_folder}/visualizations_boxplot_best_worst')
-    base_folder.mkdir(exist_ok=True, parents=True)
-
-    print(f"\n{'='*80}")
-    print("Creating BEST vs WORST boxplot visualizations for academic thesis...")
-    print(f"{'='*80}\n")
-
-    if group_col not in features_df.columns:
-        raise ValueError(f"Column '{group_col}' not found in features_df")
-
-    df = features_df.copy()
-    df = df[df[group_col].isin(['best', 'worst'])].copy()
-    if df.empty:
-        print("⚠️ No 'best' / 'worst' samples found.")
-        return
-
-    models = sorted(df['model'].dropna().unique())
-    groups = ['worst', 'best']
-
-    exclude_cols = {
-        'model', 'track', 'patch_key', 'data_type',
-        group_col, importance_col, 'influence_sign'
-    }
-    occlusion_meta_cols = {
-        'group', 'rank', 'importance', 'abs_importance',
-        'tstart', 'tend', 'fstart', 'fend',
-        'start_time_sec', 'end_time_sec',
-        'patch_type', 'model', 'track_stem'
-    }
-
-    all_cols = [
-        col for col in df.columns
-        if col not in exclude_cols and col not in occlusion_meta_cols
-    ]
-
-    feature_groups = defaultdict(list)
-
-    for col in all_cols:
-        parts = col.split('_')
-        if len(parts) > 1 and parts[-1] in ['min', 'mean', 'std', 'max']:
-            base_name = '_'.join(parts[:-1])
-            stat = parts[-1]
-        else:
-            base_name = col
-            stat = 'single'
-        feature_groups[base_name].append((col, stat))
-
-    print(f"Found {len(feature_groups)} feature groups\n")
-
-    for feature_base, columns_list in sorted(feature_groups.items()):
-        print(f"Processing feature: {feature_base}")
-
-        feature_folder = base_folder / feature_base
-        feature_folder.mkdir(exist_ok=True, parents=True)
-
-        if len(columns_list) == 1 and columns_list[0][1] == 'single':
-            col = columns_list[0][0]
-
-            fig, axes = plt.subplots(1, 2, figsize=(20, 8))
-            ax_models, ax_global = axes
-
-            plot_data = []
-            x_labels = []
-
-            for model in models:
-                for g in groups:
-                    mask = (df['model'] == model) & (df[group_col] == g)
-                    data = df.loc[mask, col].dropna()
-                    if len(data) > 0:
-                        plot_data.append(data.values)
-                        x_labels.append(f'{model}\n{g}')
-                    else:
-                        plot_data.append(None)
-                        x_labels.append(f'{model}\n{g}')
-
-            non_empty_indices = [
-                i for i, d in enumerate(plot_data)
-                if d is not None and len(d) > 0
-            ]
-            if not non_empty_indices:
-                print(f"  ⚠️ SKIPPED: No valid data for feature '{col}'")
-                plt.close(fig)
-                continue
-
-            plot_data = [plot_data[i] for i in non_empty_indices]
-            x_labels = [x_labels[i] for i in non_empty_indices]
-
-            bp = ax_models.boxplot(
-                plot_data,
-                tick_labels=x_labels,
-                patch_artist=True,
-                widths=0.6,
-                showmeans=True,
-                meanline=False,
-                notch=False,
-                vert=True,
-                whis=1.5,
-                meanprops=dict(
-                    marker='D', markerfacecolor='red',
-                    markersize=7, markeredgecolor='darkred',
-                    markeredgewidth=1.5
-                ),
-                medianprops=dict(color='darkblue', linewidth=2),
-                whiskerprops=dict(linewidth=1.5, color='black'),
-                capprops=dict(linewidth=1.5, color='black'),
-                boxprops=dict(linewidth=1.5, color='black')
-            )
-
-            for i, patch in enumerate(bp['boxes']):
-                label = x_labels[i]
-                g = 'best' if 'best' in label else 'worst'
-                color = '#2ca02c' if g == 'best' else '#d62728'
-                patch.set_facecolor(color)
-                patch.set_alpha(0.7)
-                patch.set_edgecolor('black')
-                patch.set_linewidth(2)
-
-            for i, data in enumerate(plot_data):
-                y = data
-                x = np.random.normal(i + 1, 0.05, size=len(y))
-                ax_models.scatter(
-                    x, y, alpha=0.35, s=25,
-                    color='black', edgecolors='gray', linewidth=0.5
-                )
-
-            ax_models.set_ylabel('Value', fontsize=13, fontweight='bold')
-            ax_models.set_title(
-                f'{col} per model (BEST vs WORST)',
-                fontsize=13, fontweight='bold', pad=15
-            )
-            ax_models.grid(axis='y', alpha=0.3, linestyle='--', linewidth=0.8)
-            ax_models.set_axisbelow(True)
-            ax_models.spines['top'].set_visible(False)
-            ax_models.spines['right'].set_visible(False)
-            ax_models.spines['left'].set_linewidth(1.8)
-            ax_models.spines['bottom'].set_linewidth(1.8)
-            for tick in ax_models.get_xticklabels():
-                tick.set_rotation(45)
-                tick.set_ha('right')
-
-            global_plot_data = []
-            global_labels = []
-            for g in groups:
-                data = df.loc[df[group_col] == g, col].dropna()
-                if len(data) > 0:
-                    global_plot_data.append(data.values)
-                    global_labels.append(g)
-
-            if global_plot_data:
-                bp2 = ax_global.boxplot(
-                    global_plot_data,
-                    tick_labels=global_labels,
-                    patch_artist=True,
-                    widths=0.6,
-                    showmeans=True,
-                    meanline=False,
-                    notch=False,
-                    vert=True,
-                    whis=1.5,
-                    meanprops=dict(
-                        marker='D', markerfacecolor='red',
-                        markersize=7, markeredgecolor='darkred',
-                        markeredgewidth=1.5
-                    ),
-                    medianprops=dict(color='darkblue', linewidth=2),
-                    whiskerprops=dict(linewidth=1.5, color='black'),
-                    capprops=dict(linewidth=1.5, color='black'),
-                    boxprops=dict(linewidth=1.5, color='black')
-                )
-
-                for i, patch in enumerate(bp2['boxes']):
-                    g = global_labels[i]
-                    color = '#2ca02c' if g == 'best' else '#d62728'
-                    patch.set_facecolor(color)
-                    patch.set_alpha(0.7)
-                    patch.set_edgecolor('black')
-                    patch.set_linewidth(2)
-
-                for i, data in enumerate(global_plot_data):
-                    y = data
-                    x = np.random.normal(i + 1, 0.05, size=len(y))
-                    ax_global.scatter(
-                        x, y, alpha=0.35, s=25,
-                        color='black', edgecolors='gray', linewidth=0.5
-                    )
-
-                ax_global.set_ylabel('Value', fontsize=13, fontweight='bold')
-                ax_global.set_title(
-                    f'{col} (all models, BEST vs WORST)',
-                    fontsize=13, fontweight='bold', pad=15
-                )
-                ax_global.grid(axis='y', alpha=0.3, linestyle='--', linewidth=0.8)
-                ax_global.set_axisbelow(True)
-                ax_global.spines['top'].set_visible(False)
-                ax_global.spines['right'].set_visible(False)
-                ax_global.spines['left'].set_linewidth(1.8)
-                ax_global.spines['bottom'].set_linewidth(1.8)
-            else:
-                ax_global.text(
-                    0.5, 0.5,
-                    'No data for BEST / WORST',
-                    transform=ax_global.transAxes,
-                    ha='center', va='center', fontsize=12, color='red'
-                )
-                ax_global.axis('off')
-
-            fig.suptitle(
-                f'Feature Analysis (BEST vs WORST): '
-                f'{feature_base.replace("_", " ").title()}',
-                fontsize=16, fontweight='bold', y=0.97
-            )
-
-            plt.tight_layout(rect=[0.03, 0.14, 0.97, 0.93])
-
-            stats_text = format_influence_statistics_box(x_labels, plot_data)
-            add_bottom_stats_panel(fig, ax_models, stats_text,
-                                   width_frac=0.45, y_margin=0.04)
-
-            if global_plot_data:
-                global_stats_text = format_influence_statistics_box(
-                    global_labels, global_plot_data
-                )
-                add_bottom_stats_panel(fig, ax_global, global_stats_text,
-                                       width_frac=0.30, y_margin=0.04)
-
-            output_file = feature_folder / f'{feature_base}_best_vs_worst.png'
-            plt.savefig(
-                output_file, dpi=300, bbox_inches='tight',
-                facecolor='white', edgecolor='none'
-            )
-            plt.close(fig)
-
-            print(f"  ✓ Saved: {output_file}")
-
-        else:
-            stat_order = ['min', 'mean', 'std', 'max']
-            columns_sorted = sorted(
-                columns_list,
-                key=lambda x: next(
-                    (i for i, stat in enumerate(stat_order) if stat == x[1]),
-                    999
-                )
-            )
-
-            for col, stat in columns_sorted:
-                stat_label = stat.upper() if stat != 'single' else col
-                print(f"    -> Stat: {stat_label} ({col})")
-
-                fig, axes = plt.subplots(1, 2, figsize=(20, 8))
-                ax_models, ax_global = axes
-
-                plot_data = []
-                x_labels = []
-
-                for model in models:
-                    for g in groups:
-                        mask = (df['model'] == model) & (df[group_col] == g)
-                        data = df.loc[mask, col].dropna()
-                        if len(data) > 0:
-                            plot_data.append(data.values)
-                            x_labels.append(f'{model}\n{g}')
-                        else:
-                            plot_data.append(None)
-                            x_labels.append(f'{model}\n{g}')
-
-                non_empty_indices = [
-                    i for i, d in enumerate(plot_data)
-                    if d is not None and len(d) > 0
-                ]
-                if not non_empty_indices:
-                    print(f"      ⚠️ SKIPPED: No valid data for {col}")
-                    plt.close(fig)
-                    continue
-
-                plot_data = [plot_data[i] for i in non_empty_indices]
-                x_labels = [x_labels[i] for i in non_empty_indices]
-
-                bp = ax_models.boxplot(
-                    plot_data,
-                    tick_labels=x_labels,
-                    patch_artist=True,
-                    widths=0.6,
-                    showmeans=True,
-                    meanline=False,
-                    notch=False,
-                    vert=True,
-                    whis=1.5,
-                    meanprops=dict(
-                        marker='D', markerfacecolor='red',
-                        markersize=7, markeredgecolor='darkred',
-                        markeredgewidth=1.5
-                    ),
-                    medianprops=dict(color='darkblue', linewidth=2),
-                    whiskerprops=dict(linewidth=1.5, color='black'),
-                    capprops=dict(linewidth=1.5, color='black'),
-                    boxprops=dict(linewidth=1.5, color='black')
-                )
-
-                for i, patch in enumerate(bp['boxes']):
-                    label = x_labels[i]
-                    g = 'best' if 'best' in label else 'worst'
-                    color = '#2ca02c' if g == 'best' else '#d62728'
-                    patch.set_facecolor(color)
-                    patch.set_alpha(0.7)
-                    patch.set_edgecolor('black')
-                    patch.set_linewidth(2)
-
-                for i, data in enumerate(plot_data):
-                    y = data
-                    x = np.random.normal(i + 1, 0.05, size=len(y))
-                    ax_models.scatter(
-                        x, y, alpha=0.35, s=25,
-                        color='black', edgecolors='gray', linewidth=0.5
-                    )
-
-                ax_models.set_ylabel('Value', fontsize=13, fontweight='bold')
-                ax_models.set_title(
-                    f'{feature_base} – {stat_label} per model\n'
-                    f'(BEST vs WORST)',
-                    fontsize=13, fontweight='bold', pad=15
-                )
-                ax_models.grid(axis='y', alpha=0.3, linestyle='--', linewidth=0.8)
-                ax_models.set_axisbelow(True)
-                ax_models.spines['top'].set_visible(False)
-                ax_models.spines['right'].set_visible(False)
-                ax_models.spines['left'].set_linewidth(1.8)
-                ax_models.spines['bottom'].set_linewidth(1.8)
-                for tick in ax_models.get_xticklabels():
-                    tick.set_rotation(45)
-                    tick.set_ha('right')
-
-                global_plot_data = []
-                global_labels = []
-                for g in groups:
-                    data = df.loc[df[group_col] == g, col].dropna()
-                    if len(data) > 0:
-                        global_plot_data.append(data.values)
-                        global_labels.append(g)
-
-                if global_plot_data:
-                    bp2 = ax_global.boxplot(
-                        global_plot_data,
-                        tick_labels=global_labels,
-                        patch_artist=True,
-                        widths=0.6,
-                        showmeans=True,
-                        meanline=False,
-                        notch=False,
-                        vert=True,
-                        whis=1.5,
-                        meanprops=dict(
-                            marker='D', markerfacecolor='red',
-                            markersize=7, markeredgecolor='darkred',
-                            markeredgewidth=1.5
-                        ),
-                        medianprops=dict(color='darkblue', linewidth=2),
-                        whiskerprops=dict(linewidth=1.5, color='black'),
-                        capprops=dict(linewidth=1.5, color='black'),
-                        boxprops=dict(linewidth=1.5, color='black')
-                    )
-
-                    for i, patch in enumerate(bp2['boxes']):
-                        g = global_labels[i]
-                        color = '#2ca02c' if g == 'best' else '#d62728'
-                        patch.set_facecolor(color)
-                        patch.set_alpha(0.7)
-                        patch.set_edgecolor('black')
-                        patch.set_linewidth(2)
-
-                    for i, data in enumerate(global_plot_data):
-                        y = data
-                        x = np.random.normal(i + 1, 0.05, size=len(y))
-                        ax_global.scatter(
-                            x, y, alpha=0.35, s=25,
-                            color='black', edgecolors='gray', linewidth=0.5
-                        )
-
-                    ax_global.set_ylabel('Value', fontsize=13, fontweight='bold')
-                    ax_global.set_title(
-                        f'{feature_base} – {stat_label}\n'
-                        f'(all models, BEST vs WORST)',
-                        fontsize=13, fontweight='bold', pad=15
-                    )
-                    ax_global.grid(axis='y', alpha=0.3, linestyle='--', linewidth=0.8)
-                    ax_global.set_axisbelow(True)
-                    ax_global.spines['top'].set_visible(False)
-                    ax_global.spines['right'].set_visible(False)
-                    ax_global.spines['left'].set_linewidth(1.8)
-                    ax_global.spines['bottom'].set_linewidth(1.8)
-                else:
-                    ax_global.text(
-                        0.5, 0.5,
-                        f'No data for {stat_label}',
-                        transform=ax_global.transAxes,
-                        ha='center', va='center', fontsize=12, color='red'
-                    )
-                    ax_global.axis('off')
-
-                fig.suptitle(
-                    f'Feature Analysis (BEST vs WORST): '
-                    f'{feature_base.replace("_", " ").title()} – {stat_label}',
-                    fontsize=16, fontweight='bold', y=0.97
-                )
-
-                plt.tight_layout(rect=[0.03, 0.14, 0.97, 0.93])
-
-                stats_text = format_influence_statistics_box(x_labels, plot_data)
-                add_bottom_stats_panel(fig, ax_models, stats_text,
-                                       width_frac=0.45, y_margin=0.04)
-
-                if global_plot_data:
-                    global_stats_text = format_influence_statistics_box(
-                        global_labels, global_plot_data
-                    )
-                    add_bottom_stats_panel(fig, ax_global, global_stats_text,
-                                           width_frac=0.30, y_margin=0.04)
-
-                output_file = feature_folder / f'{feature_base}_{stat}_best_vs_worst.png'
-                plt.savefig(
-                    output_file, dpi=300, bbox_inches='tight',
-                    facecolor='white', edgecolor='none'
-                )
-                plt.close(fig)
-
-                print(f"      ✓ Saved: {output_file}")
-
-    print(f"\n{'='*80}")
-    print(f"✅ BEST vs WORST boxplot visualizations saved to: {base_folder}")
-    print(f"✅ Ready for academic thesis presentation!")
-    print(f"{'='*80}\n")
-
-def viz_most_influential_pos_neg_boxplots(
-        features_df,
-        base_output_folder=Path('./'),
-        group_col='group',
-        importance_col='importance',
-        sign_col='influence_sign'
-):
-    setup_professional_style()
-
-    base_folder = Path(f'{base_output_folder}/visualizations_boxplot_most_influential')
-    base_folder.mkdir(exist_ok=True, parents=True)
-
-    print(f"\n{'='*80}")
-    print("Creating MOST-INFLUENTIAL (positive vs negative) boxplot visualizations...")
-    print(f"{'='*80}\n")
-
-    if group_col not in features_df.columns:
-        raise ValueError(f"Column '{group_col}' not found in features_df")
-
-    df = features_df.copy()
-    df = df[df[group_col] == 'most_influential'].copy()
-    if df.empty:
-        print("⚠️ No 'most_influential' samples found.")
-        return
-
-    if sign_col not in df.columns:
-        if importance_col not in df.columns:
-            raise ValueError(
-                f"Neither sign_col '{sign_col}' nor importance_col "
-                f"'{importance_col}' found in DataFrame."
-            )
-        df['influence_sign'] = np.where(df[importance_col] >= 0,
-                                        'positive', 'negative')
-        sign_col = 'influence_sign'
-
-    models = sorted(df['model'].dropna().unique())
-    signs = ['negative', 'positive']
-
-    exclude_cols = {
-        'model', 'track', 'patch_key', 'data_type',
-        group_col, importance_col, sign_col
-    }
-    occlusion_meta_cols = {
-        'group', 'rank', 'importance', 'abs_importance',
-        'tstart', 'tend', 'fstart', 'fend',
-        'start_time_sec', 'end_time_sec',
-        'patch_type', 'model', 'track_stem'
-    }
-
-    all_cols = [
-        col for col in df.columns
-        if col not in exclude_cols and col not in occlusion_meta_cols
-    ]
-
-    feature_groups = defaultdict(list)
-    for col in all_cols:
-        parts = col.split('_')
-        if len(parts) > 1 and parts[-1] in ['min', 'mean', 'std', 'max']:
-            base_name = '_'.join(parts[:-1])
-            stat = parts[-1]
-        else:
-            base_name = col
-            stat = 'single'
-        feature_groups[base_name].append((col, stat))
-
-    print(f"Found {len(feature_groups)} feature groups for most_influential\n")
-
-    for feature_base, columns_list in sorted(feature_groups.items()):
-        print(f"Processing feature: {feature_base}")
-
-        feature_folder = base_folder / feature_base
-        feature_folder.mkdir(exist_ok=True, parents=True)
-
-        if len(columns_list) == 1 and columns_list[0][1] == 'single':
-            col = columns_list[0][0]
-
-            fig, axes = plt.subplots(1, 2, figsize=(20, 8))
-            ax_models, ax_global = axes
-
-            plot_data = []
-            x_labels = []
-
-            for model in models:
-                for s in signs:
-                    mask = (df['model'] == model) & (df[sign_col] == s)
-                    data = df.loc[mask, col].dropna()
-                    if len(data) > 0:
-                        plot_data.append(data.values)
-                        x_labels.append(f'{model}\n{s}')
-                    else:
-                        plot_data.append(None)
-                        x_labels.append(f'{model}\n{s}')
-
-            non_empty_indices = [
-                i for i, d in enumerate(plot_data)
-                if d is not None and len(d) > 0
-            ]
-            if not non_empty_indices:
-                print(f"  ⚠️ SKIPPED: No valid data for feature '{col}'")
-                plt.close(fig)
-                continue
-
-            plot_data = [plot_data[i] for i in non_empty_indices]
-            x_labels = [x_labels[i] for i in non_empty_indices]
-
-            bp = ax_models.boxplot(
-                plot_data,
-                tick_labels=x_labels,
-                patch_artist=True,
-                widths=0.6,
-                showmeans=True,
-                meanline=False,
-                notch=False,
-                vert=True,
-                whis=1.5,
-                meanprops=dict(
-                    marker='D', markerfacecolor='red',
-                    markersize=7, markeredgecolor='darkred',
-                    markeredgewidth=1.5
-                ),
-                medianprops=dict(color='darkblue', linewidth=2),
-                whiskerprops=dict(linewidth=1.5, color='black'),
-                capprops=dict(linewidth=1.5, color='black'),
-                boxprops=dict(linewidth=1.5, color='black')
-            )
-
-            for i, patch in enumerate(bp['boxes']):
-                label = x_labels[i]
-                s = 'positive' if 'positive' in label else 'negative'
-                color = SIGN_COLORS.get(s, '#cccccc')
-                patch.set_facecolor(color)
-                patch.set_alpha(0.7)
-                patch.set_edgecolor('black')
-                patch.set_linewidth(2)
-
-            for i, data in enumerate(plot_data):
-                y = data
-                x = np.random.normal(i + 1, 0.05, size=len(y))
-                ax_models.scatter(
-                    x, y, alpha=0.35, s=25,
-                    color='black', edgecolors='gray', linewidth=0.5
-                )
-
-            ax_models.set_ylabel('Value', fontsize=13, fontweight='bold')
-            ax_models.set_title(
-                f'{col} per model (most_influential, positive vs negative)',
-                fontsize=13, fontweight='bold', pad=15
-            )
-            ax_models.grid(axis='y', alpha=0.3, linestyle='--', linewidth=0.8)
-            ax_models.set_axisbelow(True)
-            ax_models.spines['top'].set_visible(False)
-            ax_models.spines['right'].set_visible(False)
-            ax_models.spines['left'].set_linewidth(1.8)
-            ax_models.spines['bottom'].set_linewidth(1.8)
-            for tick in ax_models.get_xticklabels():
-                tick.set_rotation(45)
-                tick.set_ha('right')
-
-            global_plot_data = []
-            global_labels = []
-            for s in signs:
-                data = df.loc[df[sign_col] == s, col].dropna()
-                if len(data) > 0:
-                    global_plot_data.append(data.values)
-                    global_labels.append(s)
-
-            if global_plot_data:
-                bp2 = ax_global.boxplot(
-                    global_plot_data,
-                    tick_labels=global_labels,
-                    patch_artist=True,
-                    widths=0.6,
-                    showmeans=True,
-                    meanline=False,
-                    notch=False,
-                    vert=True,
-                    whis=1.5,
-                    meanprops=dict(
-                        marker='D', markerfacecolor='red',
-                        markersize=7, markeredgecolor='darkred',
-                        markeredgewidth=1.5
-                    ),
-                    medianprops=dict(color='darkblue', linewidth=2),
-                    whiskerprops=dict(linewidth=1.5, color='black'),
-                    capprops=dict(linewidth=1.5, color='black'),
-                    boxprops=dict(linewidth=1.5, color='black')
-                )
-
-                for i, patch in enumerate(bp2['boxes']):
-                    s = global_labels[i]
-                    color = SIGN_COLORS.get(s, '#cccccc')
-                    patch.set_facecolor(color)
-                    patch.set_alpha(0.7)
-                    patch.set_edgecolor('black')
-                    patch.set_linewidth(2)
-
-                for i, data in enumerate(global_plot_data):
-                    y = data
-                    x = np.random.normal(i + 1, 0.05, size=len(y))
-                    ax_global.scatter(
-                        x, y, alpha=0.35, s=25,
-                        color='black', edgecolors='gray', linewidth=0.5
-                    )
-
-                ax_global.set_ylabel('Value', fontsize=13, fontweight='bold')
-                ax_global.set_title(
-                    f'{col} (most_influential, all models, positive vs negative)',
-                    fontsize=13, fontweight='bold', pad=15
-                )
-                ax_global.grid(axis='y', alpha=0.3, linestyle='--', linewidth=0.8)
-                ax_global.set_axisbelow(True)
-                ax_global.spines['top'].set_visible(False)
-                ax_global.spines['right'].set_visible(False)
-                ax_global.spines['left'].set_linewidth(1.8)
-                ax_global.spines['bottom'].set_linewidth(1.8)
-            else:
-                ax_global.text(
-                    0.5, 0.5,
-                    'No data for positive / negative (most_influential)',
-                    transform=ax_global.transAxes,
-                    ha='center', va='center', fontsize=12, color='red'
-                )
-                ax_global.axis('off')
-
-            fig.suptitle(
-                f'Feature Analysis (most_influential, influence split): '
-                f'{feature_base.replace("_", " ").title()}',
-                fontsize=16, fontweight='bold', y=0.97
-            )
-
-            plt.tight_layout(rect=[0.03, 0.14, 0.97, 0.93])
-
-            stats_text = format_influence_statistics_box(x_labels, plot_data)
-            add_bottom_stats_panel(fig, ax_models, stats_text,
-                                   width_frac=0.45, y_margin=0.04)
-
-            if global_plot_data:
-                global_stats_text = format_influence_statistics_box(
-                    global_labels, global_plot_data
-                )
-                add_bottom_stats_panel(fig, ax_global, global_stats_text,
-                                       width_frac=0.30, y_margin=0.04)
-
-            output_file = feature_folder / f'{feature_base}_most_influential_pos_neg.png'
-            plt.savefig(
-                output_file, dpi=300, bbox_inches='tight',
-                facecolor='white', edgecolor='none'
-            )
-            plt.close(fig)
-
-            print(f"  ✓ Saved: {output_file}")
-
-        else:
-            stat_order = ['min', 'mean', 'std', 'max']
-            columns_sorted = sorted(
-                columns_list,
-                key=lambda x: next(
-                    (i for i, stat in enumerate(stat_order) if stat == x[1]),
-                    999
-                )
-            )
-
-            for col, stat in columns_sorted:
-                stat_label = stat.upper() if stat != 'single' else col
-                print(f"    -> Stat: {stat_label} ({col})")
-
-                fig, axes = plt.subplots(1, 2, figsize=(20, 8))
-                ax_models, ax_global = axes
-
-                plot_data = []
-                x_labels = []
-
-                for model in models:
-                    for s in signs:
-                        mask = (df['model'] == model) & (df[sign_col] == s)
-                        data = df.loc[mask, col].dropna()
-                        if len(data) > 0:
-                            plot_data.append(data.values)
-                            x_labels.append(f'{model}\n{s}')
-                        else:
-                            plot_data.append(None)
-                            x_labels.append(f'{model}\n{s}')
-
-                non_empty_indices = [
-                    i for i, d in enumerate(plot_data)
-                    if d is not None and len(d) > 0
-                ]
-                if not non_empty_indices:
-                    print(f"      ⚠️ SKIPPED: No valid data for {col}")
-                    plt.close(fig)
-                    continue
-
-                plot_data = [plot_data[i] for i in non_empty_indices]
-                x_labels = [x_labels[i] for i in non_empty_indices]
-
-                bp = ax_models.boxplot(
-                    plot_data,
-                    tick_labels=x_labels,
-                    patch_artist=True,
-                    widths=0.6,
-                    showmeans=True,
-                    meanline=False,
-                    notch=False,
-                    vert=True,
-                    whis=1.5,
-                    meanprops=dict(
-                        marker='D', markerfacecolor='red',
-                        markersize=7, markeredgecolor='darkred',
-                        markeredgewidth=1.5
-                    ),
-                    medianprops=dict(color='darkblue', linewidth=2),
-                    whiskerprops=dict(linewidth=1.5, color='black'),
-                    capprops=dict(linewidth=1.5, color='black'),
-                    boxprops=dict(linewidth=1.5, color='black')
-                )
-
-                for i, patch in enumerate(bp['boxes']):
-                    label = x_labels[i]
-                    s = 'positive' if 'positive' in label else 'negative'
-                    color = SIGN_COLORS.get(s, '#cccccc')
-                    patch.set_facecolor(color)
-                    patch.set_alpha(0.7)
-                    patch.set_edgecolor('black')
-                    patch.set_linewidth(2)
-
-                for i, data in enumerate(plot_data):
-                    y = data
-                    x = np.random.normal(i + 1, 0.05, size=len(y))
-                    ax_models.scatter(
-                        x, y, alpha=0.35, s=25,
-                        color='black', edgecolors='gray', linewidth=0.5
-                    )
-
-                ax_models.set_ylabel('Value', fontsize=13, fontweight='bold')
-                ax_models.set_title(
-                    f'{feature_base} – {stat_label} per model\n'
-                    f'(most_influential, positive vs negative)',
-                    fontsize=13, fontweight='bold', pad=15
-                )
-                ax_models.grid(axis='y', alpha=0.3, linestyle='--', linewidth=0.8)
-                ax_models.set_axisbelow(True)
-                ax_models.spines['top'].set_visible(False)
-                ax_models.spines['right'].set_visible(False)
-                ax_models.spines['left'].set_linewidth(1.8)
-                ax_models.spines['bottom'].set_linewidth(1.8)
-                for tick in ax_models.get_xticklabels():
-                    tick.set_rotation(45)
-                    tick.set_ha('right')
-
-                global_plot_data = []
-                global_labels = []
-                for s in signs:
-                    data = df.loc[df[sign_col] == s, col].dropna()
-                    if len(data) > 0:
-                        global_plot_data.append(data.values)
-                        global_labels.append(s)
-
-                if global_plot_data:
-                    bp2 = ax_global.boxplot(
-                        global_plot_data,
-                        tick_labels=global_labels,
-                        patch_artist=True,
-                        widths=0.6,
-                        showmeans=True,
-                        meanline=False,
-                        notch=False,
-                        vert=True,
-                        whis=1.5,
-                        meanprops=dict(
-                            marker='D', markerfacecolor='red',
-                            markersize=7, markeredgecolor='darkred',
-                            markeredgewidth=1.5
-                        ),
-                        medianprops=dict(color='darkblue', linewidth=2),
-                        whiskerprops=dict(linewidth=1.5, color='black'),
-                        capprops=dict(linewidth=1.5, color='black'),
-                        boxprops=dict(linewidth=1.5, color='black')
-                    )
-
-                    for i, patch in enumerate(bp2['boxes']):
-                        s = global_labels[i]
-                        color = SIGN_COLORS.get(s, '#cccccc')
-                        patch.set_facecolor(color)
-                        patch.set_alpha(0.7)
-                        patch.set_edgecolor('black')
-                        patch.set_linewidth(2)
-
-                    for i, data in enumerate(global_plot_data):
-                        y = data
-                        x = np.random.normal(i + 1, 0.05, size=len(y))
-                        ax_global.scatter(
-                            x, y, alpha=0.35, s=25,
-                            color='black', edgecolors='gray', linewidth=0.5
-                        )
-
-                    ax_global.set_ylabel('Value', fontsize=13, fontweight='bold')
-                    ax_global.set_title(
-                        f'{feature_base} – {stat_label}\n'
-                        f'(most_influential, all models, positive vs negative)',
-                        fontsize=13, fontweight='bold', pad=15
-                    )
-                    ax_global.grid(axis='y', alpha=0.3, linestyle='--', linewidth=0.8)
-                    ax_global.set_axisbelow(True)
-                    ax_global.spines['top'].set_visible(False)
-                    ax_global.spines['right'].set_visible(False)
-                    ax_global.spines['left'].set_linewidth(1.8)
-                    ax_global.spines['bottom'].set_linewidth(1.8)
-                else:
-                    ax_global.text(
-                        0.5, 0.5,
-                        f'No data for {stat_label} (most_influential)',
-                        transform=ax_global.transAxes,
-                        ha='center', va='center', fontsize=12, color='red'
-                    )
-                    ax_global.axis('off')
-
-                fig.suptitle(
-                    f'Feature Analysis (most_influential, influence split): '
-                    f'{feature_base.replace("_", " ").title()} – {stat_label}',
-                    fontsize=16, fontweight='bold', y=0.97
-                )
-
-                plt.tight_layout(rect=[0.03, 0.14, 0.97, 0.93])
-
-                stats_text = format_influence_statistics_box(x_labels, plot_data)
-                add_bottom_stats_panel(fig, ax_models, stats_text,
-                                       width_frac=0.45, y_margin=0.04)
-
-                if global_plot_data:
-                    global_stats_text = format_influence_statistics_box(
-                        global_labels, global_plot_data
-                    )
-                    add_bottom_stats_panel(fig, ax_global, global_stats_text,
-                                           width_frac=0.30, y_margin=0.04)
-
-                output_file = feature_folder / f'{feature_base}_{stat}_most_influential_pos_neg.png'
-                plt.savefig(
-                    output_file, dpi=300, bbox_inches='tight',
-                    facecolor='white', edgecolor='none'
-                )
-                plt.close(fig)
-
-                print(f"      ✓ Saved: {output_file}")
-
-    print(f"\n{'='*80}")
-    print(f"✅ MOST-INFLUENTIAL (positive vs negative) boxplots saved to: {base_folder}")
-    print(f"✅ Ready for academic thesis presentation!")
-    print(f"{'='*80}\n")
-
-def viz_single_feature_vs_importance_in_group(
-    group_df,
-    feature_col,
-    feature_folder,
-    feature_label,
-    importance_col="importance",
-    sign_col="influence_sign",
-):
-    required_cols = [feature_col, importance_col, "model", sign_col]
-    for col in required_cols:
-        if col not in group_df.columns:
-            return
-
-    feature_df = group_df[required_cols].dropna(
-        subset=[feature_col, importance_col]
-    ).copy()
-    if feature_df.empty:
-        return
-
-    models = sorted(feature_df["model"].dropna().unique().tolist())
-    if not models:
-        return
-
-    n_models = len(models)
+            ax.set_title(f, fontsize=11)
+        ax.set_xlabel(""); ax.set_ylabel("")
+    for ax in np.ravel(axes)[n:]:
+        ax.axis("off")
+    fig.suptitle("Decisive windows (top quartile |importance|) vs background", y=1.01, fontweight="bold")
+    plt.tight_layout(); fig.savefig(out / "03_decisive_vs_rest.png", bbox_inches="tight"); plt.close(fig)
+
+def plot_decisive_vs_rest_v2(
+    df: pd.DataFrame,
+    feats: list[str],
+    out: Path,
+    importance_threshold: float = 0.3,
+) -> None:
+    """
+    Compare features of windows with high |importance| (above threshold) vs the rest, per feature.
+    """
+    d = df.copy()
+    d["grupa"] = np.where(
+        d["abs_importance"] > importance_threshold,
+        "decisive",
+        "background",
+    )
+    print(
+        d["grupa"]
+        .value_counts(dropna=False)
+        .rename_axis("grupa")
+        .reset_index(name="n_okien")
+    )
+    print(
+        d.groupby(["source", "grupa"], dropna=False)
+        .size()
+        .rename("n_okien")
+        .reset_index()
+        .assign(
+            udzial=lambda x: x["n_okien"] / x.groupby("source")["n_okien"].transform("sum")
+        )
+    )
+    n = len(feats)
+    cols = 3
+    rows = int(np.ceil(n / cols))
     fig, axes = plt.subplots(
-        1, n_models, figsize=(4 * n_models, 6), sharey=True
+        rows,
+        cols,
+        figsize=(5 * cols, 3.6 * rows),
+        squeeze=False,
     )
-    if n_models == 1:
-        axes = [axes]
-
-    for ax, model_name in zip(axes, models):
-        model_df = feature_df[feature_df["model"] == model_name]
-        if model_df.empty:
-            ax.set_visible(False)
-            continue
-
-        color_hex = PROFESSIONAL_COLORS.get(model_name, "333333")
-        if not color_hex.startswith("#"):
-            color_hex = "#" + color_hex
-
-        positive_df = model_df[model_df[sign_col] == "positive"]
-        negative_df = model_df[model_df[sign_col] == "negative"]
-
-        if not positive_df.empty:
-            ax.scatter(
-                positive_df[feature_col],
-                positive_df[importance_col],
-                color=color_hex,
-                alpha=0.8,
-                edgecolors="black",
-                linewidth=0.5,
-                s=50,
-                marker="o",
-                label="positive",
-            )
-
-        if not negative_df.empty:
-            ax.scatter(
-                negative_df[feature_col],
-                negative_df[importance_col],
-                color=color_hex,
-                alpha=0.4,
-                edgecolors="black",
-                linewidth=1.8,
-                s=70,
-                marker="X",
-                label="negative",
-            )
-
-        ax.axhline(0.0, color="gray", linestyle="--", linewidth=1.0, alpha=0.7)
-
-        ax.set_title(
-            model_name,
-            fontsize=12,
-            fontweight="bold",
-            pad=10,
+    for ax, feature in zip(axes.ravel(), feats):
+        sns.boxplot(
+            data=d,
+            x="grupa",
+            y=feature,
+            order=["background", "decisive"],
+            hue="grupa",
+            palette={
+                "background": "#B0B0B0",
+                "decisive": "#C44E52",
+            },
+            showfliers=False,
+            legend=False,
+            ax=ax,
         )
-
-        ax.grid(alpha=0.3, linestyle="--", linewidth=0.8)
-        ax.set_axisbelow(True)
-        ax.spines["top"].set_visible(False)
-        ax.spines["right"].set_visible(False)
-        ax.spines["left"].set_linewidth(1.5)
-        ax.spines["bottom"].set_linewidth(1.5)
-
-        x_vals = model_df[feature_col].values
-        y_vals = model_df[importance_col].values
-        stats_text = f"n = {len(model_df)}"
-        if len(model_df) >= 2:
-            try:
-                corr = np.corrcoef(x_vals, y_vals)[0, 1]
-            except Exception:
-                corr = np.nan
-            if not np.isnan(corr):
-                stats_text += f"\nPearson r = {corr:.3f}"
-
-        ax.text(
-            0.98,
-            0.02,
-            stats_text,
-            transform=ax.transAxes,
-            ha="right",
-            va="bottom",
-            fontsize=8,
-            bbox=dict(
-                boxstyle="round,pad=0.3",
-                facecolor="white",
-                alpha=0.9,
-                edgecolor="black",
-                linewidth=0.8,
-            ),
-        )
-
-    fig.supxlabel(feature_label, fontsize=13, fontweight="bold")
-    fig.supylabel("Patch importance", fontsize=13, fontweight="bold")
-
-    for ax in axes:
-        ax.tick_params(axis="x", labelrotation=45, labelsize=10)
-        ax.xaxis.set_tick_params(labelbottom=True)
-
-    from matplotlib.lines import Line2D
-    legend_elements = [
-        Line2D(
-            [0],
-            [0],
-            marker="o",
-            color="w",
-            markerfacecolor="blue",
-            markeredgecolor="black",
-            label="positive",
-            markersize=8,
-        ),
-        Line2D(
-            [0],
-            [0],
-            marker="X",
-            color="w",
-            markeredgecolor="black",
-            label="negative",
-            markersize=8,
-            linewidth=1.8,
-        ),
-    ]
-    fig.legend(
-        handles=legend_elements,
-        title="Signs of influence",
-        loc="upper right",
-        bbox_to_anchor=(0.98, 0.98),
-        fontsize=9,
-        title_fontsize=10,
-    )
-
+        decisive = d.loc[d["grupa"] == "decisive", feature].dropna()
+        background = d.loc[d["grupa"] == "background", feature].dropna()
+        if len(decisive) > 5 and len(background) > 5:
+            from scipy.stats import mannwhitneyu
+            _, p_value = mannwhitneyu(
+                decisive,
+                background,
+                alternative="two-sided",
+            )
+            ax.set_title(
+                f"{feature}\n"
+                f"n decisive={len(decisive)}, "
+                f"n background={len(background)}, "
+                f"p={p_value:.1e}",
+                fontsize=11,
+            )
+        else:
+            ax.set_title(
+                f"{feature}\n"
+                f"Za mało obserwacji: "
+                f"decisive={len(decisive)}, "
+                f"background={len(background)}",
+                fontsize=11,
+            )
+        ax.set_xlabel("")
+        ax.set_ylabel("")
+    for ax in axes.ravel()[n:]:
+        ax.axis("off")
     fig.suptitle(
-        f"{feature_label} vs importance – per model",
-        fontsize=15,
+        f"Decisive windows: |importance| > {importance_threshold}",
+        y=1.01,
         fontweight="bold",
-        y=0.98,
     )
-
-    fig.tight_layout(rect=(0.03, 0.05, 0.97, 0.93))
-
-    safe_label = feature_label.replace(" ", "_").replace("/", "_")
-    outfile = feature_folder / f"{safe_label}_vs_importance_per_model.png"
-    fig.savefig(outfile, dpi=300, bbox_inches="tight", facecolor="white")
+    plt.tight_layout()
+    filename = (
+        f"03_v2_decisive_vs_rest_threshold_{importance_threshold:.2f}"
+        .replace(".", "_")
+        + ".png"
+    )
+    fig.savefig(
+        out / filename,
+        bbox_inches="tight",
+        dpi=200,
+    )
     plt.close(fig)
 
-    print(outfile)
+# ----------------------------- 4. Scatter one feature -----------------------------
+def plot_scatter_feature(df: pd.DataFrame, feature: str, out: Path) -> None:
+    scatter_dir = out / "scatter"
+    scatter_dir.mkdir(parents=True, exist_ok=True)
+    g = sns.lmplot(data=df, x=feature, y="importance", hue="source", col="source",
+                   col_order=[s for s in SOURCES if s in df["source"].unique()],
+                   palette=PALETTE, height=3.4, aspect=0.9, col_wrap=3,
+                   scatter_kws={"s": 22, "alpha": 0.6}, line_kws={"lw": 2}, ci=None,
+                   facet_kws={"sharex": True, "sharey": True})
+    for ax, s in zip(g.axes.ravel(), [s for s in SOURCES if s in df["source"].unique()]):
+        sub = df[df["source"] == s]
+        m = ~(sub[feature].isna() | sub["importance"].isna())
+        if m.sum() >= 5:
+            rho, p = spearmanr(sub[feature][m], sub["importance"][m])
+            ax.set_title(f"{s}  rho={rho:+.2f}{'*' if p<0.05 else ''}")
+        ax.axhline(0, color="k", lw=0.8, ls="--", alpha=0.5)
+    g.fig.suptitle(f"Importance vs {feature}", y=1.02, fontweight="bold")
+    g.savefig(scatter_dir / f"04_scatter_{feature}.png"); plt.close(g.fig)
 
 
-def viz_feature_values_vs_importance_by_group(
-    features_df,
-    base_output_folder=Path("."),
-    importance_col="importance",
-    window_col="window_label",
-):
-    setup_professional_style()
-    df = features_df.copy()
+# ----------------------------- 5. Temporal profile -----------------------------
+def plot_temporal_profile(df: pd.DataFrame, out: Path, n_bins: int = 10) -> None:
+    """Average |importance| along the normalized position in the track, per source (location in time)."""
+    d = df.copy()
+    d["bin"] = pd.cut(d["t_norm"], bins=np.linspace(0, 1, n_bins + 1), labels=False, include_lowest=True)
+    fig, ax = plt.subplots(figsize=(9, 5.5))
+    for s in [s for s in SOURCES if s in d["source"].unique()]:
+        g = d[d.source == s].groupby("bin")["abs_importance"].mean()
+        ax.plot((g.index + 0.5) / n_bins, g.values, marker="o", label=s, color=PALETTE.get(s))
+    ax.set_xlabel("normalized position in the track (0=start, 1=end)")
+    ax.set_ylabel("average |importance|")
+    ax.set_title("Temporal profile of importance\n(flat = spread out, peak = localized)")
+    ax.legend(fontsize=10, ncol=2)
+    plt.tight_layout(); fig.savefig(out / "05_temporal_profile.png"); plt.close(fig)
 
-    if importance_col not in df.columns:
-        raise ValueError(f"Column '{importance_col}' not found")
 
-    df["influence_sign"] = np.where(
-        df[importance_col] >= 0, "positive", "negative"
-    )
+# ----------------------------- Correlation table -----------------------------
+def save_corr_table(df: pd.DataFrame, feats: list[str], out: Path) -> None:
+    recs = []
+    for f in feats:
+        for scope, sub in [("ALL_GEN", df[df.source != "REAL"])] + [(s, df[df.source == s]) for s in SOURCES if s in df.source.unique()]:
+            x, y = sub["importance"].values, sub[f].values
+            m = ~(np.isnan(x) | np.isnan(y))
+            if m.sum() >= 5:
+                rho, p = spearmanr(x[m], y[m])
+                recs.append({"feature": f, "scope": scope, "rho": round(rho, 3), "p": round(p, 4), "n": int(m.sum())})
+    pd.DataFrame(recs).to_csv(out / "corr_importance_features.csv", index=False)
 
-    if window_col not in df.columns:
-        raise ValueError(f"Column '{window_col}' not found")
 
-    windows = sorted(df[window_col].dropna().unique().tolist())
+# ----------------------------- 6. Paired lines: importance (top) + feature (bottom) -----------------------------
+def plot_importance_feature_lines(df: pd.DataFrame, feats: list[str], out: Path,
+                                  only_baseline_above: float = 0.3, dpi: int = 300) -> None:
+    """One figure per (track x band x feature): two stacked panels on a shared time axis.
+    Top  = window importance line (dark red).
+    Bottom = feature value line (steel blue).
+    Files: lines/<source>/<track>/<band>/<feature>.jpg   (band pominięte, gdy pełne pasmo)
+    """
+    sns.set_theme(style="whitegrid")
+    line_dir = out / "lines"
 
-    print(f"Processing {len(windows)} windows for feature vs importance...")
+    def _is_full_band(lo, hi) -> bool:
+        return (lo is None) or (hi is None) or (float(hi) - float(lo) >= 7900)
 
-    for window_name in windows:
-        window_df = df[df[window_col] == window_name].copy()
-        if window_df.empty:
-            print(f"Skipping empty window {window_name}")
+    for (source, track), g_track in df.groupby(["source", "track"]):
+        if only_baseline_above is not None and g_track["baseline_pred"].iloc[0] < only_baseline_above:
             continue
 
-        window_safe = str(window_name).replace(" ", "_")
-        window_base_folder = (
-            Path(base_output_folder)
-            / "by_group_feature_vs_importance"
-            / window_safe
+        bands = sorted(
+            {(row["freq_hz_start"], row["freq_hz_end"]) for _, row in g_track.iterrows()},
+            key=lambda b: (float(b[0]) if b[0] is not None else -1),
         )
-        window_base_folder.mkdir(parents=True, exist_ok=True)
 
-        exclude_cols = [
-            "model",
-            "track",
-            "patch_key",
-            "data_type",
-            importance_col,
-            "influence_sign",
-            window_col,
-        ]
-        occlusion_meta_cols = [
-            "group",
-            "rank",
-            "importance",
-            "abs_importance",
-            "t_start",
-            "t_end",
-            "f_start",
-            "f_end",
-            "start_time_sec",
-            "end_time_sec",
-            "patch_type",
-            "model",
-            "track_stem",
-        ]
+        for (lo, hi) in bands:
+            g = g_track[(g_track["freq_hz_start"] == lo) & (g_track["freq_hz_end"] == hi)]
+            g = g.sort_values("t_mid_sec")
+            if len(g) < 2:
+                continue
 
-        all_cols = [
-            col
-            for col in window_df.columns
-            if col not in exclude_cols
-            and col not in occlusion_meta_cols
-            and window_df[col].dtype in (np.float64, np.float32, np.int64, np.int32)
-            and window_df[col].notna().sum() > 0
-        ]
+            full_band = _is_full_band(lo, hi)
+            band_tag = "" if full_band else f"{int(float(lo))}-{int(float(hi))}Hz"
+            band_dir = line_dir / source / track.replace("/", "_")
+            if not full_band:
+                band_dir = band_dir / band_tag
+            band_dir.mkdir(parents=True, exist_ok=True)
 
-        feature_windows = defaultdict(list)
-        for col in all_cols:
-            parts = col.split("_")
-            if len(parts) > 1 and parts[-1] in ("min", "mean", "std", "max"):
-                base_name = "_".join(parts[:-1])
-                stat = parts[-1]
-            else:
-                base_name = col
-                stat = "single"
-            feature_windows[base_name].append((col, stat))
+            t = g["t_mid_sec"].values
+            imp = g["importance"].values
+            base = float(g["baseline_pred"].iloc[0])
 
-        print(f"{window_name}: {len(feature_windows)} feature windows")
-
-        for feature_base, columns_list in sorted(feature_windows.items()):
-            feature_folder = window_base_folder / feature_base
-            feature_folder.mkdir(parents=True, exist_ok=True)
-
-            if len(columns_list) == 1 and columns_list[0][1] == "single":
-                col, _ = columns_list[0]
-                feature_label = f"{feature_base}"
-                viz_single_feature_vs_importance_in_group(
-                    window_df,
-                    col,
-                    feature_folder,
-                    feature_label,
-                    importance_col=importance_col,
-                    sign_col="influence_sign",
+            for f in feats:
+                if f not in g or g[f].isna().all():
+                    continue
+                fig, axes = plt.subplots(
+                    2, 1, figsize=(9.5, 8.0), sharex=True, squeeze=False,
+                    gridspec_kw={"height_ratios": [1, 1.25], "hspace": 0.18},
                 )
-            else:
-                stat_order = ["min", "mean", "std", "max"]
-                columns_sorted = sorted(
-                    columns_list,
-                    key=lambda x: next(
-                        (i for i, s in enumerate(stat_order) if s == x[1]), 999
-                    ),
-                )
-                for col, stat in columns_sorted:
-                    if stat == "single":
-                        feature_label = feature_base
-                    else:
-                        feature_label = f"{feature_base} ({stat.upper()})"
-                    viz_single_feature_vs_importance_in_group(
-                        window_df,
-                        col,
-                        feature_folder,
-                        feature_label,
-                        importance_col=importance_col,
-                        sign_col="influence_sign",
-                    )
+                fig.subplots_adjust(left=0.10, right=0.97, top=0.90, bottom=0.10)
+                ax_top, ax_bottom = axes[0, 0], axes[1, 0]
 
-        print(f"{window_base_folder} done")
+                band_suffix = "" if full_band else f"  ({band_tag})"
 
+                # --- TOP: importance ---
+                ax_top.axhline(y=0.0, color="black", linestyle="-", linewidth=1.6, alpha=0.85)
+                ax_top.plot(t, imp, "o-", linewidth=2.4, markersize=5.5,
+                            color="darkred", alpha=0.9, label="Window Importance")
+                ax_top.fill_between(t, 0, imp, where=(imp >= 0), color="darkred", alpha=0.12)
+                ax_top.fill_between(t, 0, imp, where=(imp < 0), color="steelblue", alpha=0.12)
+                j = int(np.nanargmax(np.abs(imp)))
+                ax_top.scatter([t[j]], [imp[j]], color="black", zorder=5, s=55,
+                               label="Most decisive window")
+                ax_top.set_ylabel("Importance (baseline - occluded)", fontsize=11, fontweight="bold")
+                ax_top.set_title(f"{source}  |  {track[:58]}{band_suffix}",
+                                 fontsize=13, fontweight="bold", pad=10)
+                ax_top.grid(True, alpha=0.25, linestyle="--")
+                ax_top.legend(loc="upper right", fontsize=8, frameon=True)
 
-def main():
+                # --- BOTTOM: feature value ---
+                feat_label = f.replace("_", " ").title()
+                ax_bottom.plot(t, g[f].values, "o-", linewidth=2.4, markersize=5.5,
+                               color="steelblue", alpha=0.85, label=feat_label)
+                ax_bottom.axvspan(t[j] - 0.4, t[j] + 0.4, color="black", alpha=0.07)
+                ax_bottom.set_ylabel("Feature Value", fontsize=11, fontweight="bold")
+                ax_bottom.set_xlabel("Time [s] (window center)", fontsize=10)
+                ax_bottom.grid(True, alpha=0.25, linestyle="--")
+                ax_bottom.legend(loc="upper right", fontsize=8, frameon=True)
+
+                m = ~(np.isnan(imp) | g[f].isna().values)
+                if m.sum() >= 3:
+                    rho, _ = spearmanr(imp[m], g[f].values[m])
+                    ax_bottom.text(0.99, 0.04, f"Spearman rho = {rho:+.2f}",
+                                   transform=ax_bottom.transAxes, ha="right", va="bottom",
+                                   fontsize=9.5, bbox=dict(facecolor="white", edgecolor="lightgray",
+                                                           boxstyle="round,pad=0.30", alpha=0.95))
+
+                fig.suptitle(f"{feat_label} vs Importance{band_suffix}  |  baseline P(Fake) = {base:.2f}",
+                             fontsize=15, fontweight="bold", y=0.965)
+                safe = re.sub(r"[^a-zA-Z0-9_]", "_", f)
+                fig.savefig(band_dir / f"{safe}.jpg", dpi=dpi, bbox_inches="tight", facecolor="white")
+                plt.close(fig)
+
+    print("Saved paired line plots to:", line_dir)
+
+def main() -> None:
     args = parse_args()
-    config = load_yaml(Path(args.config))
+    cfg = load_yaml(Path(args.config)) if Path(args.config).exists() else {}
+    ds = cfg.get("dataset", {}); oc = cfg.get("output", {}); an = cfg.get("analysis", {})
 
-    data_cfg = config.get("data", {})
-    output_cfg = config.get("output", {})
+    json_path = Path(ds.get("json_path", ROOT / "spectrogram_results_occlusion.json"))
+    out = Path(oc.get("result_path", ROOT / "viz"))
+    out.mkdir(parents=True, exist_ok=True)
+    thr = float(an.get("baseline_threshold", 0.3))
 
-    data_root = Path(data_cfg.get("features_path"))
-    result_root = Path(output_cfg.get("result_path"))
+    set_style()
+    df = load_occlusion_dataframe(json_path)
+    df = df[df["baseline_pred"] >= thr].copy()
+    feats = an.get("features") or feature_columns(df)
+    print(f"Loaded {len(df)} windows (baseline>={thr}); features: {feats}")
 
-    features_path = data_root / "occlusion_patches_features.json"
-    output_root = result_root / "features_visualization"
-    output_root.mkdir(parents=True, exist_ok=True)
+    plots = set(an.get("plots") or ["corr_heatmap", "importance_by_source", "decisive_vs_rest",
+                                    "temporal_profile", "scatter", "corr_table", "lines"])
+    if "corr_heatmap" in plots:      plot_corr_heatmap(df, feats, out)
+    if "importance_by_source" in plots: plot_importance_by_source(df, out)
+    if "decisive_vs_rest" in plots:  plot_decisive_vs_rest(df, feats, out)
+    if "decisive_vs_rest_v2" in plots: plot_decisive_vs_rest_v2(df, feats, out, importance_threshold=0.25)
+    if "temporal_profile" in plots:  plot_temporal_profile(df, out)
+    if "scatter" in plots:           plot_scatter_feature(df, an.get("scatter_feature", "flatness_min"), out)
+    if "corr_table" in plots:        save_corr_table(df, feats, out)
+    if "lines" in plots:             plot_importance_feature_lines(df, feats, out, only_baseline_above=thr)
+    print("Saved data to:", out)
 
-    print("=" * 70)
-    print(f"Output root: {output_root}")
-    print("Visualizing occlusion feature importance results")
-    print("=" * 70)
-
-    features_df, features_to_analyze = load_and_prepare_data_full(features_path)
-    print(f"\n✓ Data loaded: {len(features_df)} samples, {len(features_to_analyze)} features")
-    print(f"✓ Models: {features_df['model'].value_counts().to_dict()}\n")
-
-    features_df = add_group_from_patch_key(features_df)
-    features_df = add_window_label_from_patch_meta(features_df)
-
-    viz2_real_vs_generated_boxplots_with_influence(
-        features_df,
-        base_output_folder=output_root,
-    )
-
-    viz_best_vs_worst_boxplots(
-        features_df,
-        base_output_folder=output_root
-    )
-
-    viz_most_influential_pos_neg_boxplots(
-        features_df,
-        base_output_folder=output_root
-    )
-
-    viz_feature_values_vs_importance_by_group(
-        features_df,
-        base_output_folder=output_root,
-    )
 
 if __name__ == "__main__":
     main()

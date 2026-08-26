@@ -10,7 +10,6 @@ from pathlib import Path
 from collections import defaultdict
 import yaml
 import matplotlib.patches as mpatches
-# from matplotlib.colors import to_rgb
 from typing import Optional, List
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -2540,7 +2539,6 @@ def plot_feature_comparison_table(
             strip_stat_suffix=False,
         )
 
-        # Wersja split by prediction
         ms_all, cs_all, chc_all = _build_pred_split(
             comp_df_full, all_valid_feats, sources, model_col)
         if not ms_all.empty:
@@ -2582,13 +2580,8 @@ def plot_feature_comparison_per_sample(
     dpi: int = 180,
 ):
     """
-    Porównuje cechy pojedynczej próbki (pojedynczy utwór) z bazą naturalnych (REAL)
-    w dokładnie takim samym stylu jak plotfeaturecomparisontable, ale:
-      - tylko dla jednej próbki (model+track_stem),
-      - tylko względem średnich REAL,
-      - bez podziału na predykcje modelu.
-
-    Struktura wyjścia:
+    Comparison of features for a single sample (track) against the REAL baseline.
+    Output structure:
       output_dir /
         feature_comparison_tables /
           vis_per_sample /
@@ -2784,8 +2777,9 @@ def plot_feature_comparison_per_sample_for_all(
     models: list[str] | None = None,
 ) -> None:
     """
-    Wywołuje plot_feature_comparison_per_sample dla każdej próbki (model, track_stem)
-    obecnej w features_df. Opcjonalnie można ograniczyć się do wybranych modeli.
+    Calls plot_feature_comparison_per_sample for each sample (model, track_stem)
+    present in features_df. Optionally, can be limited to selected models.
+
     """
 
     if models is None:
@@ -2818,10 +2812,10 @@ def plot_feature_comparison_per_sample_for_all(
 
 def load_and_prepare_mix_data(json_file: Path) -> pd.DataFrame:
     """
-    Ładuje dane z pliku JSON z wynikami dla miksu (pełny utwór, klucz 'mix').
-    Zwraca DataFrame z kolumnami: model, track, component_name='mix', {all_features}.
+    Loads mix data from a JSON file (full track, key 'mix').
+    Returns a DataFrame with columns: model, track, component_name='mix', {all_features}.
 
-    Struktura wejściowa (np. features-2.json):
+    Input structure (e.g., features-2.json):
     {
         model_name: {
             track_key: {
@@ -2857,19 +2851,13 @@ def load_and_prepare_mix_data(json_file: Path) -> pd.DataFrame:
     rows = []
     for model_name, tracks_dict in data.items():
         for track_key, track_data in tracks_dict.items():
-            # print( f"  - Processing model: {model_name}, track: {track_key} ...")
-            # print( f"    - track_data keys: {list(track_data.keys())}" )
             if not isinstance(track_data, dict):
                 continue
 
             segments = track_data.get('segments', {})
-            # print( f"    - Found segments: {list(segments.keys())}" )
             features = segments.get('features', {})
             mix_feats = features.get('mix', {})
             seg_meta  = segments.get('segment_meta', {})
-
-            # print( f"    - mix_feats keys: {list(mix_feats.keys())}" )
-            # print( f"    - seg_meta keys: {list(seg_meta.keys())}" )
 
             row = {
                 'model':          model_name,
@@ -2878,7 +2866,6 @@ def load_and_prepare_mix_data(json_file: Path) -> pd.DataFrame:
                 'track_stem':     seg_meta.get('track_stem', track_key),
                 'data_type':      type_mapping.get(model_name, model_name),
             }
-            # print( f"    - Extracted mix features for {model_name} | {track_key}: {list(mix_feats.keys())}" )
             row.update(flatten_feature(mix_feats))
             rows.append(row)
 
@@ -2905,21 +2892,9 @@ def plot_comparison_through_components(
     dpi: int = 180,
 ) -> None:
     """
-    Tworzy tabele porównawcze cechy × komponenty dla każdego modelu.
-    Kolumny tabeli: mix | vocals | drums | bass | other (ten sam model).
-    Wiersze: cechy fizyczne w podziale na grupy (FEATURE_GROUPS_DEF).
-
-    Porównanie:
-    - mix    vs średni REAL mix
-    - vocals vs średni REAL vocals
-    - drums  vs średni REAL drums
-    - bass   vs średni REAL bass
-    - other  vs średni REAL other
-
-    Uwaga:
-    _draw_comparison_table przyjmuje tylko jedno `real_vals`, więc do warstwy
-    wizualnej kolumny REAL przekazujemy REAL mix. Natomiast procenty dla każdej
-    kolumny są liczone już względem właściwego baseline'u komponentowego.
+    Creates comparison tables of features × components for each model.
+    Columns of the table: mix | vocals | drums | bass | other (same model).
+    Rows: physical features divided into groups (FEATURE_GROUPS_DEF).
     """
     if model_order is None:
         model_order = MODEL_ORDER
@@ -2930,7 +2905,6 @@ def plot_comparison_through_components(
 
     setup_professional_style()
 
-    # ── Walidacja ścieżek ─────────────────────────────────────────────
     if not mix_json_path or not Path(mix_json_path).exists():
         print(f"⚠️  mix_json_path does not exist: {mix_json_path} – stoped.")
         return
@@ -2938,7 +2912,6 @@ def plot_comparison_through_components(
         print(f"⚠️  lime_json_path does not exist: {lime_json_path} – stoped.")
         return
 
-    # ── Załaduj dane miksu ────────────────────────────────────────────
     mix_df = load_and_prepare_mix_data(mix_json_path)
     if mix_df.empty:
         print("⚠️  No mix data available – stoped.")
@@ -2965,7 +2938,6 @@ def plot_comparison_through_components(
 
     stat_order_list = ['mean', 'std', 'min', 'max']
 
-    # ── Wspólny zestaw cech ───────────────────────────────────────────
     comp_feat_cols = [
         c for c in features_df.columns
         if c not in _meta and pd.api.types.is_numeric_dtype(features_df[c])
@@ -3003,7 +2975,6 @@ def plot_comparison_through_components(
         model_dir.mkdir(parents=True, exist_ok=True)
         print(f"\n  Model: {model_name}")
 
-        # ── Średnie dla każdego komponentu ────────────────────────────
         col_means = {}
         real_means = {}
 
@@ -3037,7 +3008,6 @@ def plot_comparison_through_components(
                 r_rows[avail].mean() if not r_rows.empty else pd.Series(dtype=float)
             )
 
-        # ── Osobne baseline REAL dla każdego komponentu ───────────────
         sources = COMPONENT_COLS
 
         valid_feats = set(common_feats)
@@ -3080,11 +3050,8 @@ def plot_comparison_through_components(
 
         pct_df_full = pd.DataFrame(pct_data)
 
-        # do _draw_comparison_table przekazujemy referencyjnie REAL mix
-        # (ograniczenie obecnej sygnatury funkcji)
         real_vals_for_display = real_v.loc['mix'].reindex(valid_feats)
 
-        # ── Pętle po grupach cech ─────────────────────────────────────
         all_groups = list(feature_groups.keys()) + ['inne']
 
         for grp in all_groups:
@@ -3156,7 +3123,6 @@ def plot_comparison_through_components(
                     strip_stat_suffix=False,
                 )
 
-        # ── All features ──────────────────────────────────────────────
         all_sorted = (
             list(
                 pct_df_full.loc[valid_feats].abs()
@@ -3275,7 +3241,6 @@ def main():
             lime_json_path=Path(explanations_path),
             comp_version=comp_version,
             output_dir=output_root,
-            # models=None
         )
 
         plot_audiolime_3rows_multicolumn_flexible(

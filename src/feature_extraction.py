@@ -86,7 +86,6 @@ def extract_all_features(audio, sr, reference_audio=None):
     features['jitter'] = compute_jitter_extended(audio, sr, f0=f0)
     features['shimmer'] = compute_shimmer_extended(audio, sr)
     features['hnr'] = compute_hnr(audio, sr)
-    # features['gne'] = compute_gne(audio, sr)
 
     features['breath_count'] = detect_breaths(audio, sr)
     features['intonation_pattern'] = compute_intonation_pattern(audio, sr, f0=f0)
@@ -107,7 +106,7 @@ def compute_jitter(y, sr, f0=None):
 
 def compute_jitter_extended(y, sr, f0=None):
     """
-    Oblicza różne typy jitter — bardziej rozbudowana wersja
+        Computes various types of jitter — a more comprehensive version
     """
     if f0 is None:
         f0, _, _ = librosa.pyin(y, fmin=librosa.note_to_hz('C2'), 
@@ -187,19 +186,6 @@ def compute_hnr(y, sr):
     hnr_db = 10 * np.log10(np.sum(harmonic ** 2) / (np.sum(noise ** 2) + 1e-8))
     return hnr_db
 
-# def compute_gne(y, sr, frame_length=512, hop_length=160):
-#     """
-#     Glottal-to-Noise Excitation Ratio
-#     """
-#     harm = librosa.effects.harmonic(y)
-#     S_harmonic = np.abs(librosa.stft(harm))
-    
-#     S_full = np.abs(librosa.stft(y))
-#     S_noise = S_full - S_harmonic
-    
-#     gne_db = 10 * np.log10(np.sum(S_harmonic**2 + 1e-8) / np.sum(S_noise**2 + 1e-8))
-#     return gne_db
-
 def compute_shimmer(y, sr):
     frame_length = int(0.03 * sr)
     hop_length = int(0.015 * sr)
@@ -213,7 +199,7 @@ def compute_shimmer(y, sr):
 
 def compute_shimmer_extended(y, sr):
     """
-    Oblicza różne typy shimmer — bardziej rozbudowana wersja
+        Computes various types of shimmer — a more comprehensive version
     """
     frame_length = int(0.03 * sr)
     hop_length = int(0.015 * sr)
@@ -273,10 +259,8 @@ def compute_shimmer_extended(y, sr):
 
 
 def compute_intonation_pattern(y, sr, f0=None):
-    # times = librosa.times_like(f0, sr=sr)
     f0 = np.nan_to_num(f0, nan=0.0)
     pitch_var = np.std(f0)
-    # return {'f0_contour': f0.tolist(), 'pitch_variability': float(pitch_var), 'times': times.tolist()}
     return {'pitch_variability': float(pitch_var)}
 
 def detect_voice_breaks(y, sr, threshold=0.1, min_duration_ms=50):
@@ -303,8 +287,8 @@ def detect_voice_breaks(y, sr, threshold=0.1, min_duration_ms=50):
 
 def compute_rms_envelope(audio, sr=44100, frame_length=2048, hop_length=512):
     """
-    Calculates RMS enveloper of the audio signal.
-    :return: array with RMS for successive frames
+        Calculates RMS enveloper of the audio signal.
+        :return: array with RMS for successive frames
     """
     rms = librosa.feature.rms(y=audio, frame_length=frame_length, hop_length=hop_length)[0]
     times = librosa.frames_to_time(np.arange(len(rms)), sr=sr, hop_length=hop_length)
@@ -316,11 +300,9 @@ def compute_rhythm_stats(audio, sr=44100):
     
     avg_onset_strength = np.mean(onset_env)
     max_onset_strength = np.max(onset_env)
-    # beats_times = librosa.frames_to_time(beats, sr=sr)
     
     return {
         "tempo_bpm": tempo,
         "avg_onset_strength": avg_onset_strength,
         "max_onset_strength": max_onset_strength
-        # "beats_times": beats_times.tolist()
     }

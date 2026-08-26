@@ -57,7 +57,6 @@ def main():
     groups = patches_cfg.get("groups", ["best", "most_influential"])
     groups = set(groups)
 
-    # dictionary where to save extracted features from occlusion patches
     output_root = result_root / experiment_name
     output_root.mkdir(parents=True, exist_ok=True)
 
@@ -72,7 +71,6 @@ def main():
 
     all_features = {}
 
-    # structure: occlusion_root / saliency_maps / <modelname> / <trackstem> / topwindows / <group>/*.wav
     saliency_root = occlusion_root / "saliency_maps"
     if not saliency_root.exists():
         print(f"[ERROR] saliency_maps dir not found: {saliency_root}")

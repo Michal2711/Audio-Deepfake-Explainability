@@ -27,7 +27,7 @@ def plot_waveform(audio, sr=44100, title="Waveform", output_path=None):
 
 def plot_rms_envelope(audio, sr=44100, output_path=None, title="RMS Envelope"):
     """
-    Rysuje wykres enveloper RMS w czasie.
+        Plots the RMS envelope of the audio signal.
     """
     times, rms = compute_rms_envelope(audio, sr)
     plt.figure(figsize=(10, 4))
@@ -43,7 +43,7 @@ def plot_rms_envelope(audio, sr=44100, output_path=None, title="RMS Envelope"):
 
 def plot_rhythm_statistics(audio, sr=44100, output_dir=None, prefix=""):
     """
-    Wizualizacja rytmu oraz impulsów.
+        Visualizes rhythm and beats statistics, including RMS envelope and detected beats.
     """
     if output_dir:
         output_dir = Path(output_dir)
@@ -67,8 +67,8 @@ def plot_rhythm_statistics(audio, sr=44100, output_dir=None, prefix=""):
 
 def plot_enhanced_visualizations(audio, sr=44100, prefix="", output_dir=None):
     """
-    Generate enhanced visualizations including waveform
-    and classical feature spectrograms.
+        Generate enhanced visualizations including waveform
+        and classical feature spectrograms.
     """
     if output_dir:
         output_dir = Path(output_dir)
@@ -106,7 +106,7 @@ def plot_enhanced_visualizations(audio, sr=44100, prefix="", output_dir=None):
 
 def plot_spectral_summary(audio, sr=44100, output_dir=None, prefix=""):
     """
-    Creates a comprehensive visualization: RMS, spectrogram with centroid/rolloff, spectral contrast.
+        Creates a comprehensive visualization: RMS, spectrogram with centroid/rolloff, spectral contrast.
     """
     import matplotlib.pyplot as plt
     import librosa.display
@@ -204,13 +204,13 @@ def plot_all_spectrograms(original_audio, components, component_names, sr, outpu
 
 def plot_f0_contour(y: np.ndarray, sr: int, f0: np.ndarray, times: np.ndarray, title: str = "Fundamental Frequency (pYIN)", output_dir: Path = None, prefix: str = ""):
     """
-    Plot the power spectrogram (dB) with f0 contour.
+        Plot the power spectrogram (dB) with f0 contour.
 
-    :param y: audio signal (1D numpy array)
-    :param sr: sampling frequency
-    :param f0: array with f0 values (fundamental frequency)
-    :param times: array with times corresponding to f0 values
-    :param title: plot title
+        :param y: audio signal (1D numpy array)
+        :param sr: sampling frequency
+        :param f0: array with f0 values (fundamental frequency)
+        :param times: array with times corresponding to f0 values
+        :param title: plot title
     """
     D = librosa.amplitude_to_db(np.abs(librosa.stft(y)), ref=np.max)
     fig, ax = plt.subplots(figsize=(10, 4))

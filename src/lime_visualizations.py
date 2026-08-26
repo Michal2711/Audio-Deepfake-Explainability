@@ -14,8 +14,6 @@ import seaborn as sns
 import librosa.display
 import json
 
-from feature_extraction import compute_rms_envelope, compute_rhythm_stats
-
 def _normalize_model_name(folder_lower: str):
     """Normalize model name from folder name"""
     mappings = [
@@ -41,10 +39,10 @@ def _infer_data_type(folder_lower: str):
 
 def visualize_explanations(explanations, output_dir="explanations_visualizations"):
     """
-    Create basic visualizations for LIME explanations.
-    
-    :param explanations: Dictionary with explanations
-    :param output_dir: Output directory for visualizations
+        Create basic visualizations for LIME explanations.
+        
+        :param explanations: Dictionary with explanations
+        :param output_dir: Output directory for visualizations
     """
     Path(output_dir).mkdir(parents=True, exist_ok=True)
 
@@ -431,13 +429,11 @@ def visualize_explanations_by_model(explanations, output_dir="explanations_visua
         ax=ax,
     )
 
-    # wartości nad/pod słupkami
     for bar in ax.patches:
         height = bar.get_height()
         if np.isnan(height) or height == 0:
             continue
         x_pos  = bar.get_x() + bar.get_width() / 2
-        # etykieta powyżej słupka dla dodatnich, poniżej dla ujemnych
         va     = 'bottom' if height >= 0 else 'top'
         offset = 0.02 if height >= 0 else -0.02
         ax.text(
@@ -448,7 +444,7 @@ def visualize_explanations_by_model(explanations, output_dir="explanations_visua
         )
 
     ax.axhline(0, color='black', linewidth=1)
-    ax.set_ylim(-1.15, 1.15)   # trochę więcej miejsca na etykiety
+    ax.set_ylim(-1.15, 1.15)
     ax.set_title('Pearson r: component influence vs fake probability per model')
     ax.set_ylabel('Correlation r')
     ax.set_xlabel('Model')
@@ -738,12 +734,12 @@ def visualize_predictions_and_influences_grid(
     max_samples_per_folder=200
 ):
     """
-    Tworzy dla każdego folderu (modelu/grupy danych) osobną figurę:
-    2 rzędy × N kolumn (N = liczba komponentów):
-      - górny rząd: linia predykcji P(fake) w funkcji indeksu próbki
-      - dolny rząd: linia wpływu danego komponentu w funkcji indeksu próbki
+        Create a grid of predictions vs component influences for each model/data folder.
+        2 rows × N columns (N = number of components):
+            - Top row: prediction line P(fake) vs sample index
+            - Bottom row: influence line of the given component vs sample index
 
-    Po prawej stronie wykresu: legenda z mapowaniem indeks → nazwa utworu.
+        On the right side of the plot: legend mapping index → track name.
     """
     base_out = Path(output_dir) / "pred_vs_influence_grid"
     base_out.mkdir(parents=True, exist_ok=True)
@@ -877,10 +873,10 @@ def visualize_predictions_and_influences_grid(
 
 def visualize_spearman_correlation(explanations, output_dir="explanations_visualizations"):
     """
-    Wizualizacja korelacji Spearmana: wpływ komponentu vs predykcja modelu.
-    Odpowiednik visualize_explanations() – wersja zbiorcza (real vs generated).
+        Visualization of Spearman correlation: component influence vs model prediction.
+        Equivalent to visualize_explanations() – summary version (real vs generated).
 
-    Zapisuje: {output_dir}/spearman_correlation_influence_probability.png
+        Saves: {output_dir}/spearman_correlation_influence_probability.png
     """
     from scipy.stats import spearmanr
 
@@ -932,7 +928,6 @@ def visualize_spearman_correlation(explanations, output_dir="explanations_visual
     component_order = [c for c in base_component_order if c in components_present] + \
                       [c for c in components_present if c not in base_component_order]
 
-    # --- oblicz korelacje Spearmana ---
     rows = []
     for (comp, dtype), grp in df.groupby(['component', 'data_type']):
         x = grp['influence'].dropna()
@@ -952,7 +947,6 @@ def visualize_spearman_correlation(explanations, output_dir="explanations_visual
             corr[col] = np.nan
     corr = corr.reindex(component_order)
 
-    # --- wykres ---
     fig, ax = plt.subplots(figsize=(10, 6))
     corr.plot(
         kind='bar', ax=ax,
@@ -989,10 +983,10 @@ def visualize_spearman_correlation(explanations, output_dir="explanations_visual
 
 def visualize_spearman_correlation_per_model(explanations, output_dir="explanations_visualizations"):
     """
-    Wizualizacja korelacji Spearmana: wpływ komponentu vs predykcja – per model.
-    Odpowiednik visualize_explanations_by_model() – tylko wykres korelacji.
+        Visualization of Spearman correlation: component influence vs model prediction – per model.
+        Equivalent to visualize_explanations_by_model() – only correlation plot.
 
-    Zapisuje: {output_dir}/spearman_correlation_per_model.png
+        Saves: {output_dir}/spearman_correlation_per_model.png
     """
     from scipy.stats import spearmanr
 
@@ -1046,7 +1040,6 @@ def visualize_spearman_correlation_per_model(explanations, output_dir="explanati
     component_order = ['vocals0', 'piano0', 'drums0', 'bass0', 'other0']
     model_order     = ['ElevenLabs', 'Real', 'Suno', 'SunoPro', 'Udio']
 
-    # --- oblicz korelacje Spearmana per model × komponent ---
     rows = []
     for (model, comp), grp in df.groupby(['model', 'component']):
         x = grp['influence'].dropna()
@@ -1068,7 +1061,6 @@ def visualize_spearman_correlation_per_model(explanations, output_dir="explanati
         ordered=True,
     )
 
-    # --- wykres ---
     fig, ax = plt.subplots(figsize=(16, 8))
     sns.barplot(
         data=corr_df,

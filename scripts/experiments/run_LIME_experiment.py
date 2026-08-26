@@ -33,7 +33,6 @@ from lime_explainer import (
 from lime_visualizations import (
     visualize_explanations,
     visualize_explanations_by_model,
-    visualize_per_sample_explanations,
     visualize_predictions_and_influences_grid,
     visualize_spearman_correlation,
     visualize_spearman_correlation_per_model

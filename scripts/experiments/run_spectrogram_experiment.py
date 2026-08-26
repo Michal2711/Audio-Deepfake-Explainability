@@ -158,9 +158,7 @@ def main():
         
         print("✅ Remote API ready\n")
     
-    # explainability_cfg = config.get('explainability', {})
     method = explainability_cfg.get('method', 'rise')
-    # visualization_cfg = explainability_cfg.get('visualization', {})
     
     if method == 'rise':
         explainer = SpectrogramExplainability(

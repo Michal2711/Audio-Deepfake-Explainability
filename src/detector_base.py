@@ -26,7 +26,6 @@ class AudioDetector(ABC):
         """Returns (P, diagnostics). By default, no NaN (models without chunking, e.g., SONICS)."""
         return self.predict(audio_wave, sr), {"nan_rate": 0.0, "n_valid": 1.0, "n_total": 1.0}
 
-    # --- z plikow ----------------------------------------------------------
     def predict_from_file(self, audio_path: Union[str, Path],
                           duration: Optional[float] = None) -> Optional[float]:
         y, _ = librosa.load(str(audio_path), sr=self.input_sr, duration=duration, mono=True)

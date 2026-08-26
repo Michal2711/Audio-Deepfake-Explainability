@@ -56,7 +56,6 @@ def main():
     components = set(components)
 
     output_root = result_root / "separated_components" if version == "separated" else result_root / "reversed_separated_components"
-    # output_root = result_root / experiment_name
     output_root.mkdir(parents=True, exist_ok=True)
     print("=" * 70)
     print("AudioLIME Component Features Extraction")
@@ -116,7 +115,6 @@ def main():
                 feats = extract_all_features(y, sr)
 
                 feats_with_meta = dict(feats)
-                # feats_with_meta = dict()  # Placeholder for actual feature extraction
                 feats_with_meta["component_name"] = component_name
                 feats_with_meta["importance"] = importance
 

@@ -22,17 +22,15 @@ from lime_visualizations import (
     visualize_per_sample_explanations
 )
 
-# from sonics_api import predict_batch_from_files
-
 def append_update_explanations(new_explanations: dict, explanations_path: Path):
     """
-    Adds/update explanations in a JSON file with unified handling of
-    full tracks and segments.
-    - If entry exists and has non-empty component_influences - do not overwrite
-    - If component_influences is empty or entry does not exist - overwrite/add
+        Adds/update explanations in a JSON file with unified handling of
+        full tracks and segments.
+        - If entry exists and has non-empty component_influences - do not overwrite
+        - If component_influences is empty or entry does not exist - overwrite/add
 
-    :param new_explanations: new explanations dictionary
-    :param explanations_path: path to the JSON file
+        :param new_explanations: new explanations dictionary
+        :param explanations_path: path to the JSON file
     """
 
     def is_empty_component_influences(entry: dict) -> bool:
@@ -284,11 +282,11 @@ class LIMEExperimentCheckpoint:
 
 def predict_fn_unified(waveforms, predictor, sr=16000):
     """
-    Unified prediction function for LIME (works with Local and Remote).
+        Unified prediction function for LIME (works with Local and Remote).
 
-    :param waveforms: Array of waveforms [N, samples] or [samples]
-    :param predictor: LocalSonnics or RemoteSonnics instance
-    :return: Array of probabilities [N, 2] (real_prob, fake_prob)
+        :param waveforms: Array of waveforms [N, samples] or [samples]
+        :param predictor: LocalSonnics or RemoteSonnics instance
+        :return: Array of probabilities [N, 2] (real_prob, fake_prob)
     """
     
     if waveforms.ndim == 1:
@@ -318,7 +316,7 @@ def explain_predictions_separate(
     model_name: Optional[str] = None,
 ):
     """
-    Function to explain predictions for a set of audio files using LIME.
+        Function to explain predictions for a set of audio files using LIME.
     """
 
     print(f"Starting explanation for {min(len(audio_files), max_samples)} samples...")
@@ -334,16 +332,6 @@ def explain_predictions_separate(
         processed_samples = all_processed.get(folder_name, set())
     
     sample_info = {}
-
-    # if features_output_dir:
-    #     features_path = Path(features_output_dir) / folder_name / "features.json"
-    
-    #     if features_path.exists():
-    #         try:
-    #             with open(features_path, 'r', encoding='utf-8') as f:
-    #                 features_all_tracks = json.load(f)
-    #         except Exception:
-    #             print(f"⚠️ Warning: Could not load existing physical features from {features_path}")
 
     if explanations_path:
         explanations_path_obj  = Path(explanations_path)
@@ -407,13 +395,6 @@ def explain_predictions_separate(
                 
                 names = factorization._components_names
                 influences: dict[str, float] = {names[idx]: float(w) for idx, w in explanation.local_exp[FAKE]}
-                # weights = explanation.local_exp[explanation.top_labels[0]]
-                # influences = {
-                #     component: weight[1] 
-                #     for component, weight in zip(factorization._components_names, weights)
-                # }
-
-                top_components = sorted(influences.items(), key=lambda x: abs(x[1]), reverse=True)
                 
                 if fake_prob is None:
                     predicted_class = None
@@ -562,15 +543,6 @@ def run_lime_experiment_safe(
                 original_probs.append(prob)
                 predictions = prob > 0.5
                 results.setdefault(folder.name, []).append(predictions)
-            # original_probs = predictor.predict_batch_from_files(
-            #     all_audio, 
-            #     sr=44100,  # For local
-            #     duration=model_time,  # For local
-            #     verbose=True,
-            # )
-            
-            # predictions = [prob > 0.5 for prob in original_probs]
-            # results[folder.name] = predictions
         
         if explain:
             if full_track_explanations:

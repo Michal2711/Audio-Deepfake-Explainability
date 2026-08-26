@@ -14,17 +14,15 @@ import soundfile as sf
 import librosa
 import re
 
-# from sonics_api import predict_batch_from_files
-
 def append_update_explanations(new_explanations: dict, explanations_path: Path):
     """
-    Adds/update explanations in a JSON file with unified handling of
-    full tracks and segments.
-    - If entry exists and has non-empty component_influences - do not overwrite
-    - If component_influences is empty or entry does not exist - overwrite/add
+        Adds/update explanations in a JSON file with unified handling of
+        full tracks and segments.
+        - If entry exists and has non-empty component_influences - do not overwrite
+        - If component_influences is empty or entry does not exist - overwrite/add
 
-    :param new_explanations: new explanations dictionary
-    :param explanations_path: path to the JSON file
+        :param new_explanations: new explanations dictionary
+        :param explanations_path: path to the JSON file
     """
 
     def is_empty_component_influences(entry: dict) -> bool:
@@ -131,13 +129,6 @@ def run_predictions(
             continue
 
         print(f"🔊 Processing: {folder.name}: {len(all_audio)} files")
-        # probs = predict_batch_from_files(
-        #     predictor,
-        #     all_audio,
-        #     verbose=True,
-        #     sr=sample_rate,
-        #     duration=duration
-        # )
 
         folder_results = {}
         for i, audio_file in enumerate(all_audio):

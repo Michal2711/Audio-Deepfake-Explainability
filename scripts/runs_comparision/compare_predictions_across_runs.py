@@ -193,7 +193,6 @@ def plot_with_right_box(df: pd.DataFrame, source: str, idxs: List, idx_pos: dict
     label_y_offsets = [-2, 8, 18, 28, 38, 48]
     linestyles = ['-', '--', '-.', ':']
     fig, ax = plt.subplots(figsize=(fig_w, fig_h))
-    # fig, ax = plt.subplots(figsize=figsize)
     markers = ['o', 's', 'D', '^', 'v', 'P', 'X', '*', 'h', '8']
 
     for r_i, series_id in enumerate(series_ids):
@@ -229,7 +228,6 @@ def plot_with_right_box(df: pd.DataFrame, source: str, idxs: List, idx_pos: dict
             alpha=0.95,
             label=short_series_label,
             color=color,
-            # linestyle=linestyle,
             zorder=3
         )
 

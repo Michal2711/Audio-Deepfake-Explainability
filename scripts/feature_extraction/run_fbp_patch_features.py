@@ -63,12 +63,12 @@ def main():
     dataset_cfg, output_cfg = cfg.get("dataset", {}), cfg.get("output", {})
     audio_cfg, bands_cfg = cfg.get("audio", {}), cfg.get("fbp_bands", {})
 
-    fbp_root = Path(dataset_cfg.get("fbp_result_path"))   # katalog z fbp_results.json i bands/
-    base_path = Path(dataset_cfg.get("base_path"))        # NOWE: oryginalne audio (model/track.*)
+    fbp_root = Path(dataset_cfg.get("fbp_result_path"))
+    base_path = Path(dataset_cfg.get("base_path"))
     output_root = Path(output_cfg.get("result_path")) / output_cfg.get("experiment_name", "fbp_band_profile")
     output_root.mkdir(parents=True, exist_ok=True)
 
-    sr = int(audio_cfg.get("samplerate", 16000))          # SPÓJNIE z eksperymentem FBP
+    sr = int(audio_cfg.get("samplerate", 16000))
     n_fft = int(audio_cfg.get("n_fft", 2048))
     hop_length = int(audio_cfg.get("hop_length", 512))
     components = set(bands_cfg.get("components", ["mixture"]))
@@ -116,7 +116,6 @@ def main():
                     for b, e in zip(bands, edges)
                 ]
 
-    # --- agregacja per model + odchylenie od REAL + Spearman ---
     per_model: dict = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
     for (model_name, _), recs in per_track.items():
         for r in recs:
@@ -141,17 +140,17 @@ def main():
         summary[model_name] = {
             "bands": [{"low": bk[0], "high": bk[1],
                     "delta_p": means[bk]["delta_p"],
-                    "delta_p_std": float(np.nanstd(per_model[model_name][bk]["delta_p"])),  # dla yerr
+                    "delta_p_std": float(np.nanstd(per_model[model_name][bk]["delta_p"])),
                     "energy_fraction": means[bk]["energy_fraction"],
                     "flatness": means[bk]["flatness"],
-                    "dynamics_floor": means[bk]["dynamics_floor"],                  # DODANE
+                    "dynamics_floor": means[bk]["dynamics_floor"],
                     "flatness_dev_vs_real": flat_dev[i],
                     "energy_dev_vs_real": en_dev[i],
-                    "dynamics_floor_dev_vs_real": floor_dev[i]}                     # DODANE
+                    "dynamics_floor_dev_vs_real": floor_dev[i]}
                     for i, bk in enumerate(bks)],
             "spearman_dp_vs_flatness_dev": spearman(dp, flat_dev),
             "spearman_dp_vs_energy_dev": spearman(dp, en_dev),
-            "spearman_dp_vs_floor_dev": spearman(dp, floor_dev),                       # DODANE
+            "spearman_dp_vs_floor_dev": spearman(dp, floor_dev),
         }
 
     out_path = output_root / "fbp_band_profile.json"
@@ -190,7 +189,6 @@ def main():
                 "floor_dev": r["dynamics_floor"] - rm.get("dynamics_floor", np.nan),
             })
  
-    # zapis dlugiego CSV - do dalszej analizy korelacji per pasmo / per zrodlo
     ev_csv = output_root / "fbp_events_long.csv"
     fields = ["source", "track", "band", "low", "high", "delta_p",
               "flatness", "energy_fraction", "dynamics_floor",
@@ -201,7 +199,6 @@ def main():
         w.writerows(event_rows)
     print("Saved:", ev_csv, f"({len(event_rows)} zdarzen)")
  
-    # korelacje na zdarzeniach: globalnie (wszystkie zrodla generatywne, bez REAL)
     def corr(rows: list[dict], feat: str) -> tuple[float, float, int]:
         dp = np.array([x["delta_p"] for x in rows], float)
         fv = np.array([x[feat] for x in rows], float)
@@ -219,7 +216,6 @@ def main():
         event_summary["overall"][feat] = {"rho": rho, "p": p, "n": n}
         print(f"  dP vs {feat:<13} rho={rho:+.3f}  p={p:.3g}  n={n}")
  
-    # korelacje per pasmo (czy zaleznosc rozni sie miedzy pasmami)
     bands_present = sorted({r["band"] for r in gen_rows},
                            key=lambda s: int(s.split("-")[0]))
     print("\n=== Per pasmo (dP vs flatness_dev) ===")

@@ -28,11 +28,10 @@ class ChunkStats:
 
 class LocalArtifactNet(AudioDetector):
     """
-    ArtifactNet v9.4 (ONNX) — P(AI) in [0,1]. Zgodny z protokolem oficjalnego runnera:
-      44.1 kHz mono, chunki 4 s, sampling linspace (n = max(7, len//chunk)), agregacja MEDIANA.
-      Normalizacja: np.clip(audio, -1, 1) (kanoniczna, z load_audio_mono). BEZ normalizacji RMS.
-    Rozszerzenia wzgledem protokolu (udokumentowane): pomijanie chunkow NaN/Inf oraz twardy
-    prog `max_nan_rate` — utwory powyzej progu zwracaja None (wyklucz z estymaty punktowej).
+    ArtifactNet v9.4 (ONNX) — P(AI) in [0,1]. Compatible with the official runner protocol:
+      44.1 kHz mono, 4 s chunks, sampling linspace (n = max(7, len//chunk)), aggregation MEDIAN.
+      Normalization: np.clip(audio, -1, 1) (canonical, from load_audio_mono). NO RMS normalization.
+    Extensions to the protocol (documented): skipping NaN/Inf chunks and hard threshold `max_nan_rate` — tracks above the threshold return None (exclude from point estimate).
     """
     name = "ArtifactNet v9.4"
     input_sr = 44100
@@ -74,7 +73,9 @@ class LocalArtifactNet(AudioDetector):
         return x.reshape(1, -1)
 
     def predict_chunk(self, chunk: np.ndarray) -> float:
-        """Pojedynczy chunk -> P(AI); NaN przy bledzie/niestabilnosci. Pod gain-sweep/diagnostyke."""
+        """
+            Single chunk -> P(AI); NaN on error/instability. For gain-sweep/diagnostics.
+        """
         try:
             out = self.sess.run([self._output_name], {self._input_name: self._prep(chunk)})[0]
             return float(np.asarray(out).reshape(-1)[0])
@@ -111,7 +112,7 @@ class LocalArtifactNet(AudioDetector):
                 n_nan += 1
         stats = ChunkStats(n_total=len(starts), n_valid=len(probs), n_nan=n_nan)
         if stats.n_total and stats.nan_rate > self.max_nan_rate:
-            return None, stats.to_dict()           # wyklucz: zbyt wiele chunkow niestabilnych
+            return None, stats.to_dict()
         prob = float(np.median(probs)) if probs else None
         return prob, stats.to_dict()
 
@@ -120,7 +121,9 @@ class LocalArtifactNet(AudioDetector):
         return prob
 
     def predict_segments(self, audio_wave: np.ndarray, sr: int) -> List[float]:
-        """Per-chunk P(AI) (bez NaN). Pod FBP / AudioLIME segmentowe."""
+        """
+        Predicts P(AI) for each segment of the audio. Returns a list of probabilities.
+        """
         wave = self._to_input(audio_wave, sr)
         out: List[float] = []
         for s in self._starts(len(wave)):

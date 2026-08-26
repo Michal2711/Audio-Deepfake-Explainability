@@ -50,12 +50,12 @@ class RemoteSonnics(AudioDetector):
 
     def predict(self, audio_wave: np.ndarray, sr: int) -> float:
         """
-        Predict with retry for network errors (502, 503, 504, WriteTimeout).
-        Uses exponential backoff with jitter.
+            Predict with retry for network errors (502, 503, 504, WriteTimeout).
+            Uses exponential backoff with jitter.
 
-        :param audio_wave: Audio waveform
-        :param sr: Sample rate
-        :return: Fake probability (0-1)
+            :param audio_wave: Audio waveform
+            :param sr: Sample rate
+            :return: Fake probability (0-1)
         """
         
         tmp_path = None
@@ -146,11 +146,11 @@ class RemoteSonnics(AudioDetector):
     
     def predict_from_file(self, audio_path: Union[str, Path]) -> float:
         """
-        Predict directly from file (uses API without conversion).
-        BEST for remote - uses exactly the same pipeline as training.
+            Predict directly from file (uses API without conversion).
+            BEST for remote - uses exactly the same pipeline as training.
 
-        :param audio_path: Path to audio file
-        :return: Fake probability (0-1)
+            :param audio_path: Path to audio file
+            :return: Fake probability (0-1)
         """
         
         audio_path = str(audio_path)
@@ -219,25 +219,6 @@ class RemoteSonnics(AudioDetector):
             return None, {"nan_rate": 0.0, "n_valid": 0.0, "n_total": 0.0}
         return float(prob), {"nan_rate": 0.0, "n_valid": 1.0, "n_total": 1.0}
 
-    # def predict_batch_from_files(self, audio_paths: List[Union[str, Path]], 
-    #                               verbose: bool = True,
-    #                               **kwargs) -> List[float]:
-    #     """
-    #     Predict on multiple files (batch processing).
-        
-    #     :param audio_paths: List of audio file paths
-    #     :param verbose: Print progress
-    #     :param kwargs: Ignored (for compatibility with LocalSonnics)
-    #     :return: List of fake probabilities
-    #     """
-    #     probs = []
-    #     for idx, path in enumerate(audio_paths):
-    #         if verbose:
-    #             print(f"   Predicting {idx+1}/{len(audio_paths)}: {Path(path).name}")
-    #         prob = self.predict_from_file(path)
-    #         probs.append(prob)
-    #     return probs
-
 @dataclass
 class LocalSonnics(AudioDetector):
     """Local predictor with GPU/CPU support"""
@@ -269,11 +250,11 @@ class LocalSonnics(AudioDetector):
     
     def predict(self, audio_wave: np.ndarray, sr: int) -> float:
         """
-        Predict fake probability for audio waveform.
-        
-        :param audio_wave: Audio waveform (mono)
-        :param sr: Sample rate
-        :return: Fake probability (0-1)
+            Predict fake probability for audio waveform.
+            
+            :param audio_wave: Audio waveform (mono)
+            :param sr: Sample rate
+            :return: Fake probability (0-1)
         """
         
         with torch.no_grad():
@@ -285,72 +266,14 @@ class LocalSonnics(AudioDetector):
                           sr: int = 44100, 
                           duration: float = None) -> float:
         """
-        Predict directly from file (uses librosa.load).
-        Consistent with AudioDataset used in LIME.
+            Predict directly from file (uses librosa.load).
+            Consistent with AudioDataset used in LIME.
 
-        :param audio_path: Path to audio file
-        :param sr: Target sample rate
-        :param duration: Duration to load (seconds), None = all
-        :return: Fake probability (0-1)
+            :param audio_path: Path to audio file
+            :param sr: Target sample rate
+            :param duration: Duration to load (seconds), None = all
+            :return: Fake probability (0-1)
         """
         
         y, _ = librosa.load(str(audio_path), sr=sr, duration=duration, mono=True)
         return self.predict(y, sr)
-    
-#     def predict_batch_from_files(self, audio_paths: List[Union[str, Path]], 
-#                                   sr: int = 44100,
-#                                   duration: float = None,
-#                                   verbose: bool = True,
-#                                   **kwargs) -> List[float]:
-#         """
-#         Predict on multiple files (batch processing).
-        
-#         :param audio_paths: List of audio file paths
-#         :param sr: Target sample rate
-#         :param duration: Duration to load (seconds), None = all
-#         :param verbose: Print progress
-#         :param kwargs: Additional arguments (ignored)
-#         :return: List of fake probabilities
-#         """
-        
-#         probs = []
-#         for idx, path in enumerate(audio_paths):
-#             if verbose:
-#                 print(f"   Predicting {idx+1}/{len(audio_paths)}: {Path(path).name}")
-            
-#             y, _ = librosa.load(str(path), sr=sr, duration=duration, mono=True)
-#             prob = self.predict(y, sr)
-#             probs.append(prob)
-            
-#             if verbose:
-#                 print(f"      → Fake prob: {prob:.4f}")
-        
-#         return probs
-
-# def predict_from_file(predictor: Union[LocalSonnics, RemoteSonnics], 
-#                       audio_path: Union[str, Path],
-#                       **kwargs) -> float:
-#     """
-#     Unified prediction from file (works for both Local and Remote).
-    
-#     :param predictor: LocalSonnics or RemoteSonnics instance
-#     :param audio_path: Path to audio file
-#     :param kwargs: Additional args (sr, duration for Local only)
-#     :return: Fake probability (0-1)
-#     """
-#     return predictor.predict_from_file(audio_path, **kwargs)
-
-# def predict_batch_from_files(predictor: Union[LocalSonnics, RemoteSonnics],
-#                               audio_paths: List[Union[str, Path]],
-#                               verbose: bool = True,
-#                               **kwargs) -> List[float]:
-#     """
-#     Unified batch prediction from files (works for both Local and Remote).
-    
-#     :param predictor: LocalSonnics or RemoteSonnics instance
-#     :param audio_paths: List of audio file paths
-#     :param verbose: Print progress
-#     :param kwargs: Additional args (sr, duration for Local only, ignored for Remote)
-#     :return: List of fake probabilities
-#     """
-#     return predictor.predict_batch_from_files(audio_paths, verbose=verbose, **kwargs)

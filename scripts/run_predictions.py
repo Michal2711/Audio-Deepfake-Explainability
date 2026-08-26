@@ -40,11 +40,11 @@ def load_yaml(path: Path):
 
 def save_experiment_config(config: dict, output_dir: Path, experiment_name: str):
     """
-    Save experiment configuration to output directory.
-    
-    :param config: Configuration dictionary
-    :param output_dir: Output directory
-    :param experiment_name: Experiment name
+        Save experiment configuration to output directory.
+        
+        :param config: Configuration dictionary
+        :param output_dir: Output directory
+        :param experiment_name: Experiment name
     """
     config_dir = output_dir / experiment_name / "configs"
     config_dir.mkdir(parents=True, exist_ok=True)

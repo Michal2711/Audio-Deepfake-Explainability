@@ -20,7 +20,7 @@ def per_band_spectral_profile(audio, sr, bands, n_fft=2048, hop_length=512,
                                 "dynamics_floor": float("nan")}
             continue
         band = S[m, :]
-        e_t = band.sum(axis=0)                       # energia pasma per ramka
+        e_t = band.sum(axis=0)
         gm = np.exp(np.mean(np.log(band + eps), axis=0))
         am = np.mean(band + eps, axis=0)
         out[(low, high)] = {
@@ -38,7 +38,9 @@ def _rankdata(x: np.ndarray) -> np.ndarray:
 
 
 def spearman(a: Sequence[float], b: Sequence[float]) -> float:
-    """Korelacja rang Spearmana bez zależności od scipy (bez uśredniania remisów)."""
+    """
+        Spearman rank correlation without scipy (no tie averaging).
+    """
     a, b = np.asarray(a, float), np.asarray(b, float)
     mask = np.isfinite(a) & np.isfinite(b)
     if mask.sum() < 3:
