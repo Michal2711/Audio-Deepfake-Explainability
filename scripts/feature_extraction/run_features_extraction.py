@@ -9,7 +9,7 @@ warnings.filterwarnings('ignore')
 
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 os.environ['TF_ENABLE_ONEDNN_OPTS'] = '0'
-os.environ['CUDA_VISIBLE_DEVICES'] = '-1'
+os.environ.setdefault('CUDA_VISIBLE_DEVICES', '-1')  # CPU by default; set the variable to use a GPU
 
 import logging
 logging.getLogger('tensorflow').setLevel(logging.FATAL)
@@ -20,7 +20,6 @@ import argparse
 from pathlib import Path
 import yaml
 from datetime import datetime
-import json
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"

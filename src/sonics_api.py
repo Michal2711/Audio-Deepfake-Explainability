@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Union, List
+from typing import ClassVar, Union
 import numpy as np
 import tempfile
 import soundfile as sf
@@ -13,7 +13,6 @@ import time
 import random
 
 from gradio_client import Client, handle_file
-import httpx
 from httpx import HTTPStatusError, WriteTimeout, ConnectTimeout, ReadTimeout
 import socket
 
@@ -225,6 +224,7 @@ class LocalSonnics(AudioDetector):
     
     model_name: str
     device: str = 'cuda'
+    model_sr: ClassVar[int] = 16000  # SONICS models are trained on 16 kHz audio
     
     def __post_init__(self):
         
@@ -257,6 +257,9 @@ class LocalSonnics(AudioDetector):
             :return: Fake probability (0-1)
         """
         
+        if sr != self.model_sr:
+            audio_wave = librosa.resample(audio_wave, orig_sr=sr, target_sr=self.model_sr)
+
         with torch.no_grad():
             t = torch.tensor(audio_wave).float().unsqueeze(0).to(self.device)
             raw = self.model(t)

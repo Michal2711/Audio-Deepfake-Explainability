@@ -29,7 +29,6 @@ from spectrogram_explainability import (
     SpectrogramExplainability,
     visualize_aggregate_results
 )
-from sonics_api import RemoteSonnics
 
 
 def load_yaml(path: Path):
@@ -70,7 +69,7 @@ def save_experiment_config(config: dict, output_dir: Path, experiment_name: str)
 
 def main():
     ap = argparse.ArgumentParser(description="Run Spectrogram Occlusion Explainability experiment")
-    ap.add_argument("--config", default=str(ROOT / "configs" / "spectrogram_experiment.yaml"))
+    ap.add_argument("--config", default=str(ROOT / "configs" / "Spec_occlusion_configs" / "spectrogram_explainability.yaml"))
     ap.add_argument("--no-checkpoint", action="store_true", help="Disable checkpointing")
     ap.add_argument("--resume", action="store_true", help="Resume from checkpoint")
     ap.add_argument("--visualize-only", action="store_true", help="Only generate aggregate visualizations")

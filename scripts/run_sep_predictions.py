@@ -9,17 +9,14 @@ warnings.filterwarnings('ignore')
 
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 os.environ['TF_ENABLE_ONEDNN_OPTS'] = '0'
-os.environ['CUDA_VISIBLE_DEVICES'] = '-1'
+os.environ.setdefault('CUDA_VISIBLE_DEVICES', '-1')  # CPU by default; set the variable to use a GPU
 
 import logging
 logging.getLogger('tensorflow').setLevel(logging.FATAL)
 logging.getLogger('h5py').setLevel(logging.FATAL)
 logging.getLogger('absl').setLevel(logging.FATAL)
 
-import argparse
 from pathlib import Path
-import yaml
-from datetime import datetime
 import json
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,7 +24,6 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from sonics_api import LocalSonnics, RemoteSonnics
 from gradio_client import Client, handle_file
 
 def main():

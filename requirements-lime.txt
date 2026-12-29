@@ -1,0 +1,14 @@
+# AudioLIME (source separation). Install after requirements.txt, without dependency resolution:
+#   pip install --no-deps --no-build-isolation -r requirements-lime.txt
+# spleeter 2.4 asks for httpx<0.20, which gradio_client cannot use; this combination was used in the thesis.
+# regressors 0.0.3 builds only with setuptools<58.
+spleeter==2.4.0
+norbert==0.2.1
+ffmpeg-python==0.2.0
+future==1.0.0
+typer==0.3.2
+click==7.1.2
+regressors==0.0.3
+statsmodels==0.14.4
+patsy==1.0.1
+audioLIME @ git+https://github.com/CPJKU/audioLIME@9472185478056c3fa13a8246a151a01fa27022cb

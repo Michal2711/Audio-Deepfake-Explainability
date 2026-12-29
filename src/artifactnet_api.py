@@ -119,15 +119,3 @@ class LocalArtifactNet(AudioDetector):
     def predict(self, audio_wave: np.ndarray, sr: int) -> Optional[float]:
         prob, _ = self.predict_detailed(audio_wave, sr)
         return prob
-
-    def predict_segments(self, audio_wave: np.ndarray, sr: int) -> List[float]:
-        """
-        Predicts P(AI) for each segment of the audio. Returns a list of probabilities.
-        """
-        wave = self._to_input(audio_wave, sr)
-        out: List[float] = []
-        for s in self._starts(len(wave)):
-            p = self.predict_chunk(wave[s:s + self.chunk_size])
-            if np.isfinite(p):
-                out.append(p)
-        return out

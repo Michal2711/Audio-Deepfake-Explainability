@@ -2,12 +2,11 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
 from functools import wraps
 from pathlib import Path
 from datetime import datetime
 import time
-from typing import Iterable, List, NamedTuple, Tuple, Optional, Dict, Any
+from typing import List, NamedTuple, Tuple, Optional, Dict, Any
 import csv
 
 import json
@@ -15,7 +14,6 @@ import numpy as np
 import pandas as pd
 import librosa
 import soundfile as sf
-import torch
 import os
 
 import matplotlib
@@ -23,6 +21,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 import seaborn as sns
+
+from detector_base import AudioDetector
 
 try:
     from audioLIME.factorization_spleeter import SpleeterFactorization
@@ -174,7 +174,8 @@ class ExperimentCheckpoint:
         else:
             data = {'processed_files': [], 'last_updated': None, 'total_processed': 0, 'total_failed': 0}
 
-        if file_path not in data['processed_files']:
+        # Failed files are only logged, so that the next run retries them.
+        if success and file_path not in data['processed_files']:
             data['processed_files'].append(file_path)
             data['total_processed'] = len(data['processed_files'])
         
@@ -209,32 +210,6 @@ class ExperimentCheckpoint:
         with open(self.progress_log, 'a', encoding='utf-8') as f:
             f.write(f"[FAILED] {datetime.now().isoformat()} | {file_path} | {error_msg}\n")
     
-    def get_failed_files(self) -> list:
-        """Return list of files that failed"""
-        if self.failed_files_log.exists():
-            with open(self.failed_files_log, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-                return data.get('failed_files', [])
-        return []
-    
-    def get_stats(self) -> dict:
-        """Return processing statistics"""
-        if self.checkpoint_file.exists():
-            with open(self.checkpoint_file, 'r', encoding='utf-8') as f:
-                data = json.load(f)
-                return {
-                    'total_processed': data.get('total_processed', 0),
-                    'total_failed': data.get('total_failed', 0),
-                    'last_updated': data.get('last_updated', None)
-                }
-        return {'total_processed': 0, 'total_failed': 0, 'last_updated': None}
-    
-    def reset(self):
-        """Reset checkpoint - remove all saved data"""
-        for f in [self.checkpoint_file, self.failed_files_log, self.progress_log]:
-            if f.exists():
-                f.unlink()
-
 # Preset frequency bands (in Hz)
 FREQUENCY_BAND_PRESETS: Dict[str, List[Tuple[int, int]]] = {
     "default": [
@@ -286,7 +261,7 @@ def smooth_band_keep_mask(freqs: np.ndarray, low: float, high: float, trans: flo
     return np.clip(m, 0.0, 1.0)
 
 def tf_retry_decorator(max_retries: int = 20):
-    import functools, time, traceback
+    import functools, time
 
     def decorator(func):
         @functools.wraps(func)
@@ -329,7 +304,7 @@ class FBDResult(NamedTuple):
 
 class FrequencyBandPerturbation:
     def __init__(self, 
-                 predictor: Predictor,
+                 predictor: AudioDetector,
                  preset: str = "default",
                  presets: Optional[Dict[str, List[Tuple[int, int]]]] = None,
                  attenuation: float = 0.0,
@@ -362,10 +337,10 @@ class FrequencyBandPerturbation:
         self.preset = preset
         self.presets = presets
 
-        if self.presets is not None:
-            self.bands = self.presets.get(self.preset, FREQUENCY_BAND_PRESETS["default"])
-        else:
-            self.bands = FREQUENCY_BAND_PRESETS.get(self.preset, FREQUENCY_BAND_PRESETS["default"])
+        available = {**FREQUENCY_BAND_PRESETS, **(self.presets or {})}
+        if self.preset not in available:
+            raise ValueError(f"Unknown band preset '{self.preset}'. Available: {sorted(available)}")
+        self.bands = available[self.preset]
 
         self.attenuation = attenuation
         self.transition_mode = transition_mode
@@ -400,6 +375,7 @@ class FrequencyBandPerturbation:
 
         self.profiler = TimeAggregator()
 
+        self.checkpoint: Optional[ExperimentCheckpoint] = None
         if checkpoint_dir:
             self.checkpoint = ExperimentCheckpoint(checkpoint_dir)
 
@@ -466,13 +442,11 @@ class FrequencyBandPerturbation:
 
     @timed("Predicting audio")
     def _predict(self, wave: np.ndarray) -> float:
-        "Wrapper for predictor"
-        try:
-            with torch.no_grad():
-                return float(self.predictor.predict(wave, self.sr))
-        except Exception as e:
-            print(f"[Warning] Prediction error: {type(e).__name__}: {e}")
-            return 0.0
+        """Return P(fake). Failures raise: a made-up 0.0 would look like a hugely important band."""
+        prob = self.predictor.predict(wave, self.sr)
+        if prob is None:
+            raise RuntimeError("Detector returned no valid prediction")
+        return float(prob)
 
     @timed("Separating sources")
     def _separate_sources(self, audio: np.ndarray) -> Dict[str, np.ndarray]:
@@ -508,25 +482,12 @@ class FrequencyBandPerturbation:
             "bands": []
         }
 
-        freqs = librosa.fft_frequencies(sr=self.sr, n_fft=self.n_fft)
-
-        for idx, p in enumerate(batch_importances, 1):
+        for p in batch_importances:
             low = p["low"]
             high = p["high"]
             importance = p["importance"]
             component = p.get("component", "mixture")
 
-            if self.use_original_audio:
-                y_band = y.copy()
-            else:
-                mag, phase = librosa.magphase(S)
-                band_mask = (freqs >= low) & (freqs <= high)
-                mag_band = np.zeros_like(mag)
-                mag_band[band_mask, :] = mag[band_mask, :]
-
-                S_band = mag_band * phase
-                y_band = self._invert_spectrogram(S_band)
-                
             importance_type = "POSITIVE" if importance > 0 else "NEGATIVE" if importance < 0 else "NEUTRAL"
             
             metadata["bands"].append({
@@ -563,30 +524,11 @@ class FrequencyBandPerturbation:
         file_name: Optional[str] = None
     ) -> Optional[FBDResult]:
         
-        try:
-            raw_prob = self._predict(sig)
-            orig_prob = self._predict(self._roundtrip(sig))
-            print(f"[Info] Raw prediction for {component_name} of {audio_path}: {raw_prob:.4f}")
-            print(f"[Info] Original prediction for {component_name} of {audio_path}: {orig_prob:.4f}")
-        except Exception as pred_err:
-            error_msg = (
-                f"Prediction error for component {component_name}: "
-                f"{type(pred_err).__name__}: {pred_err}"
-            )
-            print(f"[Warning] {error_msg}")
+        raw_prob = self._predict(sig)
+        orig_prob = self._predict(self._roundtrip(sig))
+        print(f"[Info] Raw prediction for {component_name} of {audio_path}: {raw_prob:.4f}")
+        print(f"[Info] Original prediction for {component_name} of {audio_path}: {orig_prob:.4f}")
 
-            if file_attempt < max_file_retries - 1 and retry_on_error:
-                print(
-                    f"[Info] Retrying file {audio_path} "
-                    f"(attempt {file_attempt + 2}/{max_file_retries})"
-                )
-                time.sleep(2.0 * (file_attempt + 1))
-                return None
-
-            if self.checkpoint:
-                self.checkpoint.mark_as_processed(audio_path, success=False, error_msg=error_msg)
-            return None
-            
         S, S_db = self._compute_spectrogram(sig)
         mag, phase = librosa.magphase(S)
         freqs = librosa.fft_frequencies(sr=self.sr, n_fft=self.n_fft)
@@ -606,27 +548,7 @@ class FrequencyBandPerturbation:
             if self.normalize_loudness:
                 y_p = match_rms(sig, y_p)
 
-            try:
-                pert_prob = self._predict(y_p)
-            except Exception as pred_err:
-                error_msg = (
-                    f"Perturbation prediction error for {component_name} "
-                    f"band {low}-{high}Hz: {type(pred_err).__name__}: {pred_err}"
-                )
-                print(f"[Warning] {error_msg}")
-
-                if file_attempt < max_file_retries - 1 and retry_on_error:
-                    print(
-                        f"[Info] Retrying file {audio_path} "
-                        f"(attempt {file_attempt + 2}/{max_file_retries})"
-                    )
-                    time.sleep(2.0 * (file_attempt + 1))
-                    return None
-
-                if self.checkpoint:
-                    self.checkpoint.mark_as_processed(audio_path, success=False, error_msg=error_msg)
-                return None
-
+            pert_prob = self._predict(y_p)
             delta = float(orig_prob - pert_prob)
 
             if (self.save_perturbed_audio_only or self.save_reversed_perturbed_audio_only) and audio_root is not None:

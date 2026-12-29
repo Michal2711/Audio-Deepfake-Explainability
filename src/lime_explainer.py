@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import List, Dict, Optional
 import json
 
-from gradio_client import handle_file
 import numpy as np
 import pandas as pd
 import tensorflow as tf
@@ -18,8 +17,7 @@ from audioLIME.factorization_spleeter import SpleeterFactorization
 from audioLIME.lime_audio import LimeAudioExplainer
 from lime_visualizations import (
     plot_waveforms_overlay_with_influences,
-    plot_stacked_rms_area_components,
-    visualize_per_sample_explanations
+    plot_stacked_rms_area_components
 )
 
 def append_update_explanations(new_explanations: dict, explanations_path: Path):
@@ -502,6 +500,7 @@ def run_lime_experiment_safe(
     """
     
     checkpoint = None
+    checkpoint_segmented = None
     if checkpoint_dir and explain:
         checkpoint = LIMEExperimentCheckpoint(checkpoint_dir)
     if checkpoint_dir and segmented_explanations and explain:
@@ -651,13 +650,14 @@ def run_lime_experiment_safe(
                             "explanations": explanations_data
                         }
                     if segmented_explanations_path:
-                        append_update_explanations(merged_explanations, Path(segmented_explanations_path))
+                        append_update_explanations(merged_segmented_explanations, Path(segmented_explanations_path))
 
     if save_separated_audio_only or save_reversed_separated_audio_only:
         print("\n✅ Experiment completed with separated audio saved. No explanations generated.")
         return None, None
 
-    df = pd.DataFrame(results)
+    # Folders may hold different numbers of tracks
+    df = pd.DataFrame({name: pd.Series(preds) for name, preds in results.items()})
     print("\n📊 Results DataFrame (True = Fake):")
     print(df)
     

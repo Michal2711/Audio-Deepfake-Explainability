@@ -6,12 +6,10 @@ import yaml
 
 import numpy as np
 import sys
-from pathlib import Path
 import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
-from sklearn.metrics import confusion_matrix, roc_curve, auc, accuracy_score, precision_score, recall_score, f1_score
-from sklearn.preprocessing import label_binarize
+from sklearn.metrics import confusion_matrix, accuracy_score, precision_score, recall_score, f1_score
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
@@ -304,7 +302,7 @@ def main():
     models = vis_cfg.get('models', {})
     colors = vis_cfg.get('colors', {})
     
-    print("\Generating visualizations...")
+    print("\nGenerating visualizations...")
     
     plot_model_predictions_lines(df, models, colors, config, output_root)
     plot_confusion_matrices(df, models, colors, config, output_root)

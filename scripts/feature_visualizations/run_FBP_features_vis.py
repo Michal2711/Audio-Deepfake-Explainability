@@ -1,14 +1,10 @@
 import json
-from unittest import result
-import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
 import numpy as np
 import sys
 import argparse
 from pathlib import Path
-from collections import defaultdict
-import re
 
 import yaml
 
@@ -50,7 +46,7 @@ def parse_args():
     )
     ap.add_argument(
         "--config",
-        default=str(ROOT / "configs" / "occlusion_features_vis.yaml"),
+        default=str(ROOT / "configs" / "FBP_configs" / "fbp_features_vis.yaml"),
         help="Path to the YAML configuration file",
     )
     return ap.parse_args()

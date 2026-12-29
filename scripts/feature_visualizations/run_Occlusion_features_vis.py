@@ -27,7 +27,7 @@ def load_yaml(path: Path) -> dict:
 
 def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="Visualization of occlusion features")
-    ap.add_argument("--config", default=str(ROOT / "configs" / "occlusion_features_vis.yaml"),
+    ap.add_argument("--config", default=str(ROOT / "configs" / "Spec_occlusion_configs" / "occlusion_features_vis.yaml"),
                     help="Path to YAML file")
     return ap.parse_args()
 

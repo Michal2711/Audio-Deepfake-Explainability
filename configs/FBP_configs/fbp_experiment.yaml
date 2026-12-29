@@ -2,10 +2,10 @@
 dataset:
   base_path: "Data/FakeRealMusicOriginal/"
   models_to_process:
-    # - UDIO
-    # - SUNO
-    # - SUNO_PRO
-    # - ElevenLabs
+    - UDIO
+    - SUNO
+    - SUNO_PRO
+    - ElevenLabs
     - REAL
   max_samples_per_model: 10
 
@@ -33,7 +33,7 @@ model:
 
 bands:
   # Choices of bands preset and attenuation parameters
-  preset: "test"   # default | detailed_voice | high_resolution | sonics_bands | artifactnet_bands
+  preset: "sonics_bands_regular"   # any name from "presets" below
 
   # Leaving some energy in the band (0.0 = mute; 1.0 = no change)
   attenuation: 0.25
@@ -140,7 +140,7 @@ explainability:
   lufs: -14
 
 output:
-  result_path: "results/FBP/FakeRealMusicOriginal/TEST/sonics/"
+  result_path: "results/FBP/FakeRealMusicOriginal/sonics/"
   experiment_name: "FBP_sonics_bands_regular_att0.25_mixture_normalized_rms"
 
 # Checkpoint

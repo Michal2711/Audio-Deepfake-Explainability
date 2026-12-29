@@ -3,10 +3,9 @@
 import json
 import argparse
 from pathlib import Path
-from typing import Sequence, Dict, Any
+from typing import Sequence
 import re
 import yaml
-import numpy as np
 import pandas as pd
 import sys
 import matplotlib.pyplot as plt

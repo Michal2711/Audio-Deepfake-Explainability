@@ -5,7 +5,7 @@ import json
 import time
 from functools import wraps
 from pathlib import Path
-from typing import Callable, Tuple, Optional, Dict, Any
+from typing import Optional, Dict, Any
 from datetime import datetime
 
 import numpy as np
@@ -13,10 +13,7 @@ import pandas as pd
 import librosa
 import librosa.display
 import soundfile as sf
-import tempfile
-import os
 
-import numpy as np
 from band_profile import per_band_spectral_profile
 
 
@@ -387,12 +384,10 @@ class SpectrogramExplainability:
     @timed("Predicting audio")
     def _predict_fn(self, waveform: np.ndarray, sr: int) -> float:
         """Wrapper for predictor"""
-        try: 
-            return float(self.predictor.predict(waveform, sr))
-        except Exception as e:
-            print(f"⚠️  Predict CRASH: {type(e).__name__}: {e}")
-            print("Using SAFE FALLBACK: 0.0")
-            return 0.0
+        prob = self.predictor.predict(waveform, sr)
+        if prob is None:
+            raise RuntimeError("Detector returned no valid prediction")
+        return float(prob)
     
     @timed("Computing spectrogram")
     def _compute_spectrogram(self, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:  
@@ -443,15 +438,14 @@ class SpectrogramExplainability:
             )
         return y_rec
 
-    def _get_frequency_bin_ranges(self, n_freq: int) -> list[tuple[int, int, float, float]]:
+    def _frequency_bins(self, n_freq: int) -> np.ndarray:
+        """Centre frequency (Hz) of every spectrogram row."""
         if self.spec_type == "mel":
-            hz_bins = librosa.mel_frequencies(
-                n_mels=n_freq,
-                fmin=0,
-                fmax=self.fmax
-            )
-        else:
-            hz_bins = librosa.fft_frequencies(sr=self.sr, n_fft=self.n_fft)
+            return librosa.mel_frequencies(n_mels=n_freq, fmin=0, fmax=self.fmax)
+        return librosa.fft_frequencies(sr=self.sr, n_fft=self.n_fft)
+
+    def _get_frequency_bin_ranges(self, n_freq: int) -> list[tuple[int, int, float, float, float, float]]:
+        hz_bins = self._frequency_bins(n_freq)
 
         ranges = []
         for hz_start, hz_end in self.frequency_ranges_hz or []:
@@ -771,6 +765,8 @@ class SpectrogramExplainability:
             if freq_starts[-1] != last_possible_f:
                 freq_starts.append(last_possible_f)
 
+            hz_bins = self._frequency_bins(n_freq)
+
             for t_start in time_starts:
                 t_end = min(t_start + t_patch, n_time)
 
@@ -781,10 +777,10 @@ class SpectrogramExplainability:
                         "t_end": int(t_end),
                         "f_start": int(f_start),
                         "f_end": int(f_end),
-                        "freq_hz_start": None,
-                        "freq_hz_end": None,
-                        "freq_hz_start_bin": None,
-                        "freq_hz_end_bin": None,
+                        "freq_hz_start": float(hz_bins[f_start]),
+                        "freq_hz_end": float(hz_bins[f_end - 1]),
+                        "freq_hz_start_bin": float(hz_bins[f_start]),
+                        "freq_hz_end_bin": float(hz_bins[f_end - 1]),
                         "freq_range_source": "grid"
                     })
 
@@ -1187,12 +1183,17 @@ class SpectrogramExplainability:
                 for idx, audio_file in enumerate(audio_files, 1):
                     print(f"\n 🎵 [{idx}/{len(audio_files)}] {audio_file.name}")
 
-                    result = self.process_audio_file(
-                        audio_path=str(audio_file),
-                        output_dir=saliency_dir,
-                        baseline_threshold=baseline_threshold,
-                        folder_name=folder.name
-                    )
+                    try:
+                        result = self.process_audio_file(
+                            audio_path=str(audio_file),
+                            output_dir=saliency_dir,
+                            baseline_threshold=baseline_threshold,
+                            folder_name=folder.name
+                        )
+                    except Exception as e:
+                        # Not checkpointed, so the next run retries this file.
+                        print(f"❌ Skipping {audio_file.name}: {type(e).__name__}: {e}")
+                        continue
 
                     if not result:
                         continue

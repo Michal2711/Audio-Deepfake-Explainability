@@ -9,7 +9,6 @@ import pandas as pd
 import sys
 import matplotlib.pyplot as plt
 import seaborn as sns
-from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / 'src'
@@ -96,19 +95,6 @@ def extract_run_label(file_path: str) -> str:
 #         return 'm23_reverb_room'
 #     else:
 #         return path.parent.name if path.parent.name != '.' else path.stem[:20]
-
-def extract_data_source(text: str) -> str:
-    text_upper = text.upper()
-    if 'ELEVENLABS' in text_upper:
-        return 'ElevenLabs'
-    elif 'REAL' in text_upper or 'MP3' in text_upper:
-        return 'REAL'
-    elif 'SUNO' in text_upper:
-        return 'SUNO'
-    elif 'UDIO' in text_upper:
-        return 'UDIO'
-    else:
-        return 'Other'
 
 def to_long_frame(data: Dict[str, Any], run_label: str) -> pd.DataFrame:
     rows = []

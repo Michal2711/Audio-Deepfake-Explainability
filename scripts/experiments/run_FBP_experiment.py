@@ -6,13 +6,11 @@ import os
 import sys
 import warnings
 
-from sonics.models import model
-
 warnings.filterwarnings('ignore')
 
 os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'  # 0=DEBUG, 1=INFO, 2=WARNING, 3=ERROR
 os.environ['TF_ENABLE_ONEDNN_OPTS'] = '0'
-os.environ['CUDA_VISIBLE_DEVICES'] = '-1'
+os.environ.setdefault('CUDA_VISIBLE_DEVICES', '-1')  # CPU by default; set the variable to use a GPU
 
 os.environ['PYTHONWARNINGS'] = 'ignore'
 
@@ -23,10 +21,7 @@ logging.getLogger('absl').setLevel(logging.FATAL)
 
 import argparse
 from pathlib import Path
-import sys
 import yaml
-import numpy as np
-import librosa
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -109,6 +104,9 @@ def build_predictor(model_cfg: dict):
         model_time=int(model_cfg.get("model_time", 120)),
         api_name=str(model_cfg.get("remote_api_name", "/predict")),
         model_type=str(model_cfg.get("remote_model_type", "SpecTTTra-α")),
+        max_retries=int(retry_cfg.get("max_retries", 10)),
+        initial_delay=float(retry_cfg.get("initial_delay", 3.0)),
+        max_delay=float(retry_cfg.get("max_delay", 120.0)),
     )
 
 def save_experiment_config(config: dict, output_dir: Path, experiment_name: str):
@@ -145,7 +143,7 @@ def save_experiment_config(config: dict, output_dir: Path, experiment_name: str)
 
 def main():
     ap = argparse.ArgumentParser(description="Run Frequency Band Perturbation experiment")
-    ap.add_argument("--config", default=str(ROOT / "configs" / "fbp_experiment.yaml"))
+    ap.add_argument("--config", default=str(ROOT / "configs" / "FBP_configs" / "fbp_experiment.yaml"))
     ap.add_argument("--no-checkpoint", action="store_true", help="Disable checkpointing")
     ap.add_argument("--resume", action="store_true", help="Resume experiment from checkpoint")
     ap.add_argument(
@@ -255,6 +253,7 @@ def main():
         normalize_loudness=bool(explain_cfg.get("normalize_loudness", True)),
         lufs=float(explain_cfg.get("lufs", -14.0)), 
         checkpoint_dir=checkpoint_dir,
+        detector_type=str(model_cfg.get("detector_type", "sonics")),
         save_perturbed_audio_only=args.save_fbp_audio == 'separated',
         save_reversed_perturbed_audio_only=args.save_fbp_audio == 'reversed'
     )

@@ -1,0 +1,19 @@
+# Python 3.10. Direct dependencies with the versions used for the thesis.
+numpy==1.26.4
+scipy==1.15.3
+pandas==2.3.0
+librosa==0.11.0
+soundfile==0.13.1
+scikit-learn==1.7.0
+matplotlib==3.10.3
+seaborn==0.13.2
+tqdm==4.67.1
+PyYAML==6.0.2
+torch==2.7.1
+torchaudio==2.7.1
+torchvision==0.22.1
+gradio_client==1.10.3
+httpx==0.28.1
+tensorflow==2.9.3
+onnxruntime  # needed only for ArtifactNet
+sonics @ git+https://github.com/awsaf49/sonics@9156ffad151f797c71556923c4a02fa01fa8fc91

@@ -1,4 +1,3 @@
-from email.mime import audio
 import numpy as np
 import librosa
 
@@ -94,16 +93,6 @@ def extract_all_features(audio, sr, reference_audio=None):
 
     return features
 
-def compute_jitter(y, sr, f0=None):
-    if f0 is None:
-        f0 = librosa.pyin(y, fmin=80, fmax=1500, sr=sr)[0]
-    f0 = f0[~np.isnan(f0)]
-
-    if len(f0) < 2:
-        return np.nan
-    jitter = np.mean(np.abs(np.diff(f0))) / np.mean(f0)
-    return jitter * 100
-
 def compute_jitter_extended(y, sr, f0=None):
     """
         Computes various types of jitter — a more comprehensive version
@@ -185,17 +174,6 @@ def compute_hnr(y, sr):
     noise = y - harmonic
     hnr_db = 10 * np.log10(np.sum(harmonic ** 2) / (np.sum(noise ** 2) + 1e-8))
     return hnr_db
-
-def compute_shimmer(y, sr):
-    frame_length = int(0.03 * sr)
-    hop_length = int(0.015 * sr)
-    amplitude_envelope = librosa.feature.rms(y=y, frame_length=frame_length, hop_length=hop_length)[0]
-    
-    if len(amplitude_envelope) < 2:
-        return np.nan
-    
-    shimmer = np.mean(np.abs(np.diff(amplitude_envelope))) / np.mean(amplitude_envelope)
-    return shimmer * 100
 
 def compute_shimmer_extended(y, sr):
     """
@@ -284,15 +262,6 @@ def detect_voice_breaks(y, sr, threshold=0.1, min_duration_ms=50):
         counts += 1
 
     return counts
-
-def compute_rms_envelope(audio, sr=44100, frame_length=2048, hop_length=512):
-    """
-        Calculates RMS enveloper of the audio signal.
-        :return: array with RMS for successive frames
-    """
-    rms = librosa.feature.rms(y=audio, frame_length=frame_length, hop_length=hop_length)[0]
-    times = librosa.frames_to_time(np.arange(len(rms)), sr=sr, hop_length=hop_length)
-    return times, rms
 
 def compute_rhythm_stats(audio, sr=44100):
     onset_env = librosa.onset.onset_strength(y=audio, sr=sr)

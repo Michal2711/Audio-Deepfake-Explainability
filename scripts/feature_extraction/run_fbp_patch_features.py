@@ -16,8 +16,6 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from band_profile import per_band_spectral_profile, spearman
-from feature_extraction import extract_all_features
-from feature_calculate import append_update_features
 
 try:
     from scipy.stats import spearmanr
@@ -34,7 +32,7 @@ def parse_args():
     )
     ap.add_argument(
         "--config",
-        default=str(ROOT / "configs" / "FBP_configs" / "fbp_band_features.yaml"),
+        default=str(ROOT / "configs" / "FBP_configs" / "fbp_bands_features.yaml"),
         help="Path to the YAML configuration file",
     )
     return ap.parse_args()
@@ -51,11 +49,6 @@ def build_original_path_map(fbp_root: Path) -> dict[tuple[str, str], str]:
                 if d.get("file_path"):
                     mapping[(folder, fname)] = d["file_path"]
     return mapping
-
-def load_metadata_for_components(meta_path: Path, expected_components: str):
-    with open(meta_path, "r", encoding="utf-8") as f:
-        meta = json.load(f)
-    return meta.get("bands", [])
 
 def main():
     args = parse_args()

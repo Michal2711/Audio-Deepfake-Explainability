@@ -23,6 +23,7 @@ Datasets/
 *.jpeg
 *.txt
 *.csv
+!requirements*.txt
 
 # Notebooks
 Notebooks/*
@@ -53,3 +54,10 @@ sonics_req.txt
 *.onnx
 *.onnx.data
 *.ipynb
+
+# Curated results shown in the README
+!docs/
+!docs/results/
+!docs/results/**
+!docs/figures/
+!docs/figures/**

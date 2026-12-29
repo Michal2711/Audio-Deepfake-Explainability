@@ -32,11 +32,6 @@ def parse_args():
     )
     return ap.parse_args()
 
-def load_metadata_for_components(meta_path: Path, expected_components: str):
-    with open(meta_path, "r", encoding="utf-8") as f:
-        meta = json.load(f)
-    return meta.get("bands", [])
-
 def main():
     args = parse_args()
     config = load_yaml(Path(args.config))

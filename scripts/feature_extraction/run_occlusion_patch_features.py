@@ -1,5 +1,4 @@
 from __future__ import annotations
-import os
 import sys
 import json
 from pathlib import Path
@@ -28,7 +27,7 @@ def parse_args():
     )
     ap.add_argument(
         "--config",
-        default=str(ROOT / "configs" / "occlusion_patch_features.yaml"),
+        default=str(ROOT / "configs" / "Spec_occlusion_configs" / "occlusion_patch_features.yaml"),
         help="Path to the YAML configuration file",
     )
     return ap.parse_args()
